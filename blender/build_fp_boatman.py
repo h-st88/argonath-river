@@ -280,38 +280,118 @@ def build_tunic_and_cloak(mats):
     bm_c = bmesh.new()
     uv_c = bm_c.loops.layers.uv.new("UVMap")
 
-    # 1) Draped Lothlorien Cloak Shawl Mantle framing shoulders & chest V-opening
-    nu, nv = 32, 12
+    # 1) Smooth Draped Lothlorien Cloak Shoulder Capelet (covers deltoid caps cleanly — ZERO blocky shoulder kinks!)
+    nu, nv = 34, 14
     mantle_rings = []
     for iv in range(nv):
         v = iv / (nv - 1)
         ring = []
-        gap = 0.22 + v * 0.44
+        gap = 0.20 + v * 0.44
         ang_start = math.pi * 0.5 - gap
         ang_end = -math.pi * 1.5 + gap
         for iu in range(nu):
             u = iu / (nu - 1)
             ang = ang_start + (ang_end - ang_start) * u
             ca, sa = math.cos(ang), math.sin(ang)
-            rx = 0.125 + (v ** 0.72) * 0.160
-            ry = (0.095 if sa >= 0 else 0.096) + (v ** 0.78) * 0.082
+            # Sweeps smoothly out past deltoids (rx -> 0.305) so upper sleeves emerge organically underneath!
+            rx = 0.130 + (v ** 0.64) * 0.175
+            ry = (0.105 if sa >= 0 else 0.112) + (v ** 0.72) * 0.095
             fold = (
-                math.sin(ang * 10.0 + v * 2.8) * 0.009
-                + math.cos(ang * 17.0 - v * 2.0) * 0.0045
-            ) * (0.3 + 0.7 * v)
-            collar_roll = math.sin(v * math.pi) * 0.011 if v < 0.20 else 0.0
-            z_base = 0.855 - v * 0.30
-            shoulder_lift = 0.014 * (ca * ca) * (1.0 - v * 0.45)
-            lapel_drop = -0.045 * max(0.0, sa) * v
+                math.sin(ang * 10.0 + v * 2.8) * 0.008
+                + math.cos(ang * 17.0 - v * 2.0) * 0.004
+            ) * (0.25 + 0.75 * v)
+            z_base = 0.890 - (v ** 1.12) * 0.32
+            shoulder_arch = 0.022 * (ca * ca) * (1.0 - v * 0.55)
+            lapel_drop = -0.042 * max(0.0, sa) * v
             ring.append((
-                ca * (rx + fold + collar_roll),
-                -0.61 + sa * (ry + fold + collar_roll),
-                z_base + shoulder_lift + lapel_drop + fold * 0.4,
+                ca * (rx + fold),
+                -0.61 + sa * (ry + fold),
+                z_base + shoulder_arch + lapel_drop + fold * 0.35,
             ))
         mantle_rings.append(ring)
-    loft_tube(bm_c, mantle_rings, closed_u=False, u_scale=2.4, v_scale=1.2, uv_layer=uv_c)
+    loft_tube(bm_c, mantle_rings, closed_u=False, u_scale=2.6, v_scale=1.3, uv_layer=uv_c)
 
-    # 2) Folded Front Cloak Lapels crossing gently at the silver Leaf of Lorien clasp
+    # 2) ICONIC POINTED LOTHLORIEN ELVEN CLOAK HOOD (pulled gently over the crown so dark wavy hair peeks out beneath the thick folded cowl brim!)
+    hu, hv = 32, 22
+    hood_rings = []
+    for iv in range(hv):
+        v = iv / (hv - 1)  # 0 = thick folded front hood brim -> 0.50 = draped crown -> 1.0 = pointed Elven cowl tail!
+        ring = []
+        arch_span = math.pi * (0.72 + 0.28 * min(1.0, v * 1.45))
+        for iu in range(hu):
+            u = (iu / (hu - 1)) * 2.0 - 1.0  # -1 (left cheek/shoulder) .. 0 (top crest) .. +1 (right cheek/shoulder)
+            theta = u * arch_span
+            sx = math.sin(theta)
+            sz = math.cos(theta)
+
+            # Front hood brim sits naturally over the mid-forehead/crown (-0.535) so dark wavy ranger hair peeks realistically out in front!
+            # Back tapers gracefully into an unmistakable pointed Lothlorien Elven cowl peak draping back to -0.89!
+            y_c = -0.538 - v * 0.355
+            crown_lift = math.sin(min(1.0, v * 1.25) * math.pi) * 0.036
+            tail_drop = -0.235 * (max(0.0, v - 0.46) / 0.54) ** 1.48
+            z_c = 1.002 + crown_lift + tail_drop
+
+            if v < 0.42:
+                t_f = v / 0.42
+                rad_x = 0.120 + math.sin(t_f * math.pi) * 0.024
+                rad_z = 0.132 + math.sin(t_f * math.pi) * 0.018
+            else:
+                t_b = (v - 0.42) / 0.58
+                # Concave taper creates a sharp, unmistakably Elven pointed hood peak!
+                taper = max(0.0, 1.0 - t_b) ** 0.92
+                rad_x = 0.012 + 0.118 * taper
+                rad_z = 0.012 + 0.126 * taper
+
+            # Thick double-rolled front cowl cuff rim right at v = 0..0.14
+            brim_roll = 0.016 * math.sin((v / 0.14) * math.pi) if v < 0.14 else 0.0
+
+            # Deep, authentic sculpted medieval wool drapery folds (asymmetric natural creases across crown & temples!)
+            fold_r = (
+                math.sin(theta * 4.0 + v * 7.5 + 0.35) * 0.012
+                + math.cos(theta * 7.0 - v * 5.2 - 0.2) * 0.0065
+                + math.sin(v * math.pi * 5.0) * 0.0055 * (1.0 - abs(u) * 0.4)
+            ) * (0.22 + 0.78 * math.sin(v * math.pi))
+
+            # Crisp central medieval hood ridge seam running back into the pointed Elven tip
+            crest_ridge = 0.013 * math.exp(-(theta / 0.20) ** 2) * (0.25 + 0.75 * v)
+
+            # Lower edges flare smoothly out across the shoulder mantle
+            shoulder_flare = 0.052 * max(0.0, -sz) * (1.0 - v * 0.72)
+
+            px = sx * (rad_x + brim_roll + fold_r + shoulder_flare)
+            # Slight graceful scalloped arch over the forehead + wavy draped brim
+            brow_curve = 0.018 * max(0.0, sz) * (max(0.0, 1.0 - v) ** 1.5) - 0.012 * (sx * sx) * max(0.0, 1.0 - v)
+            py = y_c + brow_curve + fold_r * 0.5
+            pz = z_c + sz * (rad_z + brim_roll + fold_r) + crest_ridge
+
+            if sz < -0.25:
+                pz = max(0.845, pz)
+            ring.append((px, py, pz))
+        hood_rings.append(ring)
+    loft_tube(bm_c, hood_rings, closed_u=False, u_scale=1.9, v_scale=1.7, uv_layer=uv_c)
+
+    # Close pointed hood peak cleanly
+    tip_c = sum((Vector(p) for p in hood_rings[-1]), Vector((0, 0, 0))) / len(hood_rings[-1])
+    tip_v = bm_c.verts.new(tip_c + Vector((0.0, -0.022, -0.008)))
+    last_ring_v = [bm_c.verts.new(Vector(p)) for p in hood_rings[-1]]
+    for s in range(len(last_ring_v) - 1):
+        try:
+            f = bm_c.faces.new((tip_v, last_ring_v[s], last_ring_v[s + 1]))
+            f.smooth = True
+        except ValueError:
+            pass
+
+    # Subtle silver-olive woven border piping along the curved front hood opening (adds crisp rim definition!)
+    trim_rings = []
+    for t_off in (-0.005, 0.0, 0.005):
+        tr = []
+        for p in hood_rings[1]:
+            v_p = Vector(p)
+            tr.append((v_p.x * 1.015, v_p.y + 0.006 + t_off, v_p.z + 0.004 + abs(t_off) * -0.4))
+        trim_rings.append(tr)
+    loft_tube(bm_c, trim_rings, closed_u=False, u_scale=1.0, v_scale=0.1, uv_layer=uv_c)
+
+    # 3) Folded Front Cloak Lapels crossing gently at the silver Leaf of Lorien clasp
     for side in (-1, 1):
         lu, lv = 9, 14
         l_rings = []
@@ -360,7 +440,35 @@ def build_tunic_and_cloak(mats):
     bpy.context.view_layer.objects.active = obj_cloak
     bpy.ops.object.modifier_apply(modifier=sol.name)
     finalize_obj(obj_cloak, mats["cloak"], subsurf=1, smooth=True)
-    return obj_tunic, obj_cloak
+    # --- C. Sculpted Head Crown & Dark Wavy Aragorn/Elven Ranger Hair peeking naturally out beneath the front hood brim ---
+    bm_hd = bmesh.new()
+    uv_hd = bm_hd.loops.layers.uv.new("UVMap")
+    # Smoothly sculpted cranium & parted wavy dark ranger hair resting realistically inside the thick folded hood brim!
+    head_slices = [
+        (0.875, -0.595, 0.056, 0.062),
+        (0.930, -0.578, 0.078, 0.092),
+        (0.995, -0.568, 0.092, 0.108),  # Forehead / temples
+        (1.055, -0.572, 0.096, 0.112),  # Parted wavy dark hair peeking cleanly beneath front hood rim
+        (1.105, -0.590, 0.082, 0.095),  # Upper crown
+        (1.132, -0.608, 0.044, 0.052),
+    ]
+    hd_rings = []
+    for idx, (z, yc, rx, ry) in enumerate(head_slices):
+        ring = []
+        for s in range(32):
+            ang = (s / 32) * math.tau
+            ca, sa = math.cos(ang), math.sin(ang)
+            # Subtle realistic center-part & soft swept dark hair texture relief (zero cylindrical sticks!)
+            part_dip = -0.005 * math.exp(-((ca - 0.06) / 0.12) ** 2) * max(0.0, sa) if idx >= 3 else 0.0
+            sweep = (math.sin(ang * 14.0 + idx * 0.9) * 0.0032 + math.cos(ang * 24.0) * 0.0016) if idx >= 2 else 0.0
+            ring.append((ca * (rx + sweep), yc + sa * (ry + sweep + part_dip), z + part_dip * 0.5))
+        hd_rings.append(ring)
+    loft_tube(bm_hd, hd_rings, closed_u=True, cap_start=True, cap_end=True, u_scale=2.2, v_scale=1.6, uv_layer=uv_hd)
+
+    obj_head = create_mesh_obj("FP_HeadHair", bm_hd)
+    finalize_obj(obj_head, mats["hair"], subsurf=1, smooth=True)
+
+    return obj_tunic, obj_cloak, obj_head
 
 
 # ==============================================================================
@@ -639,8 +747,8 @@ def build_skinned_arms_and_rig(mats, body_objs):
 
     joints = {}
     for side, tag in ((-1, "L"), (1, "R")):
-        sh = Vector((side * 0.215, -0.595, 0.825))
-        el = Vector((side * 0.335, -0.365, 0.665))
+        sh = Vector((side * 0.215, -0.595, 0.798))
+        el = Vector((side * 0.335, -0.365, 0.655))
         wr = Vector((side * 0.405, -0.155, 0.588))
         gp = Vector((side * 0.412, -0.075, 0.576))
 
@@ -704,9 +812,11 @@ def build_skinned_arms_and_rig(mats, body_objs):
 
         n_up, n_fo = 10, 12
         pts, t_param = [], []
+        # Tuck upper sleeve origin softly inside the draped Lothlorien cloak capelet so ZERO shoulder slit appears!
+        sh_tuck = sh + Vector((-side * 0.028, -0.015, -0.022))
         for i in range(n_up):
             t = i / n_up
-            pts.append(sh.lerp(el, t))
+            pts.append(sh_tuck.lerp(el, t))
             t_param.append(t)
         for i in range(n_fo + 1):
             t = i / n_fo
@@ -890,7 +1000,7 @@ def build_skinned_arms_and_rig(mats, body_objs):
     mod_a.object = arm_obj
 
     for obj in body_objs:
-        if obj.name in ("FP_Tunic", "FP_Cloak", "FP_SilverHardware", "FP_LeafEnamel"):
+        if obj.name in ("FP_Tunic", "FP_Cloak", "FP_HeadHair", "FP_SilverHardware", "FP_LeafEnamel"):
             for gname in ("Root", "Spine"):
                 obj.vertex_groups.new(name=gname)
             vg_r = obj.vertex_groups["Root"]
@@ -935,8 +1045,9 @@ def render_preview(arm_obj):
     cam_data = bpy.data.cameras.new("PrevCam")
     cam_data.lens = 24.0
     cam = bpy.data.objects.new("PrevCam", cam_data)
-    cam.location = Vector((0.0, -0.56, 1.50))
-    direction = Vector((0.0, -0.06, 0.36)) - cam.location
+    # Over-the-hood look-down camera matching Bow POV max downward tilt (0, -0.64, 1.80) looking down at boatman & oars!
+    cam.location = Vector((0.0, -0.64, 1.80))
+    direction = Vector((0.0, -0.18, 0.42)) - cam.location
     cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     bpy.context.collection.objects.link(cam)
     bpy.context.scene.camera = cam
@@ -989,11 +1100,15 @@ def main():
             "LorienLeafEmerald", base_prefix=None,
             tint=(0.12, 0.42, 0.22, 1.0), roughness=0.22, metallic=0.18,
         ),
+        "hair": make_pbr_mat(
+            "RangerDarkHair", base_prefix="ranger_leather",
+            tint=(0.18, 0.13, 0.10, 1.0), roughness=0.66, uv_scale=6.0, normal_str=1.1,
+        ),
     }
 
-    obj_tunic, obj_cloak = build_tunic_and_cloak(mats)
+    obj_tunic, obj_cloak, obj_head = build_tunic_and_cloak(mats)
     lower_objs = build_legs_and_boots(mats)
-    all_body = [obj_tunic, obj_cloak] + lower_objs
+    all_body = [obj_tunic, obj_cloak, obj_head] + lower_objs
     arm_obj, arms_obj = build_skinned_arms_and_rig(mats, all_body)
 
     bpy.ops.export_scene.gltf(

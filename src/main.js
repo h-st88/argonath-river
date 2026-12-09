@@ -483,8 +483,8 @@ async function boot() {
       controlsHint.classList.add('is-quiet');
     } else {
       look.targetYaw -= dx * 0.0042;
-      // Natural human chin-tuck downward limit (-1.10 rad) frames gloved hands, knees, boots & cloak without seeing behind your neck!
-      look.targetPitch = clamp(look.targetPitch + dy * 0.0038, -1.16, 1.24);
+      // Smooth full look-down (-1.34 rad) arcs gently over the boatman's pointed Lothlorien hood, hair, arms, oars & boots!
+      look.targetPitch = clamp(look.targetPitch + dy * 0.0038, -1.34, 1.24);
     }
   });
   const endDrag = () => { look.dragging = false; };
@@ -544,15 +544,24 @@ async function boot() {
       desiredLook.copy(eaglePose.camLook);
       targetRoll = eaglePose.roll || 0;
     } else if (cameraMode === 'bow') {
-      // Authentic seated first-person Elven ranger eye position locked RIGIDLY to the moving boat's local transform
-      // at (0, +1.48, +0.44): zero velocity-lag drift behind your own head even at full Shift sprint!
+      // Dynamic over-the-hood Bow perspective rigidly locked to the moving boat (zero lag at any speed!):
+      // Looking forward -> sits cleanly in front of the hood (0, 1.54, +0.40) for unobstructed Argonath Kings & swan prow views.
+      // Looking down -> smoothly arcs up & slightly back to (0, 1.82, +0.66) so you clearly see the top of the boatman's
+      // head, dark hair peeking under the pointed Lothlorien cloak hood, draped shoulders, leather vambraces, 5-fingered gloves & boots!
       baseFov = window.innerWidth < 640 ? 68 : 60;
-      boats.playerSkiff.group.updateMatrixWorld();
-      desiredPos.set(0, 1.48, 0.44).applyMatrix4(boats.playerSkiff.group.matrixWorld);
       const totalYaw = bs.yaw + look.yaw;
       const inDeepCave = getCaveTunnelInfo(bs.x, bs.z).inDeepZone;
       const basePitch = inDeepCave ? 0.04 : bs.z > -80 ? 0.14 + approachAwe : 0.03;
-      const totalPitch = clamp(basePitch + look.pitch, -1.04, 1.24);
+      const totalPitch = clamp(basePitch + look.pitch, -1.24, 1.24);
+
+      const downT = clamp((-totalPitch - 0.22) / 0.88, 0, 1);
+      const easeDown = downT * downT * (3 - 2 * downT);
+      const localEyeY = THREE.MathUtils.lerp(1.54, 1.82, easeDown);
+      const localEyeZ = THREE.MathUtils.lerp(0.40, 0.66, easeDown);
+
+      boats.playerSkiff.group.updateMatrixWorld();
+      desiredPos.set(0, localEyeY, localEyeZ).applyMatrix4(boats.playerSkiff.group.matrixWorld);
+
       const lx = -Math.sin(totalYaw) * Math.cos(totalPitch);
       const ly = Math.sin(totalPitch);
       const lz = -Math.cos(totalYaw) * Math.cos(totalPitch);
