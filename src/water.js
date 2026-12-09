@@ -26,8 +26,8 @@ export function createRiverWater(scene) {
     0.0, 0.0, 0.0, 1.0
   );
 
-  // Smooth river mesh spanning the 3.6km Anduin gorge & Nen Hithoel (72% lighter vertex count, identical swells!)
-  const geo = new THREE.PlaneGeometry(2600, 3600, 120, 160);
+  // Smooth river mesh spanning the 3.6km Anduin gorge & Nen Hithoel (high-res outdoor shoreline interpolation!)
+  const geo = new THREE.PlaneGeometry(2600, 3600, 200, 260);
   geo.rotateX(-Math.PI / 2);
   geo.translate(0, 0, -180);
 
@@ -105,12 +105,16 @@ export function createRiverWater(scene) {
         vec3 p = position;
         float flowZ = p.z + uTime * 2.6;
         float openMask = clamp(aShoreDist * 0.05, 0.0, 1.0);
+        // Keep subterranean cavern lagoons calm and serene (suppress outdoor river swell heave inside caves!)
+        float inVault = step(-325.0, p.x) * step(p.x, -112.0) * step(400.0, p.z) * step(p.z, 512.0);
+        float inGrotto = step(92.0, p.x) * step(p.x, 245.0) * step(-365.0, p.z) * step(p.z, -148.0);
+        float caveCalm = clamp(inVault + inGrotto, 0.0, 1.0);
 
         // Smooth long silky Anduin swells matching vertex boat buoyancy
         float w1 = sin(p.x * 0.095 + flowZ * 0.13) * 0.46;
         float w2 = cos(p.x * -0.075 + flowZ * 0.18 + 1.4) * 0.32;
         float w3 = sin((p.x * 0.6 + p.z * 0.8) * 0.24 + uTime * 1.45) * 0.16;
-        float disp = (w1 + w2 + w3) * uWaveAmp * (0.25 + 0.75 * openMask);
+        float disp = (w1 + w2 + w3) * uWaveAmp * (0.25 + 0.75 * openMask) * (1.0 - caveCalm * 0.86);
 
         p.y += disp;
         vWaveCrest = clamp((w1 + w2 + w3) * 0.62 + 0.5, 0.0, 1.0);
@@ -247,9 +251,48 @@ export function createRiverWater(scene) {
         }
       }
 
+      float distToSeg2D(vec2 p, vec2 a, vec2 b) {
+        vec2 pa = p - a, ba = b - a;
+        float h = clamp(dot(pa, ba) / max(0.0001, dot(ba, ba)), 0.0, 1.0);
+        return length(pa - ba * h);
+      }
+
+      // Exact per-pixel analytic cave distance & calm lagoon mask (INFINITE resolution — ZERO 22m low-poly triangles!)
+      // Returns vec3(inCaveMask, exactEdgeDistMeters, altarDistMeters)
+      vec3 evalCaveWaterSDF(vec2 wp) {
+        float inVaultBox = step(-325.0, wp.x) * step(wp.x, -108.0) * step(395.0, wp.y) * step(wp.y, 515.0);
+        if (inVaultBox > 0.5) {
+          float dTun = distToSeg2D(wp, vec2(-114.0, 461.0), vec2(-252.0, 455.0));
+          float clearTun = 19.5 - dTun;
+          float clearCh = 41.0 - length(wp - vec2(-264.0, 455.0));
+          float wallClear = max(clearTun, clearCh);
+          float altarDist = length(wp - vec2(-268.0, 455.0)) - 7.8;
+          float edgeDist = min(wallClear, altarDist);
+          float mask = smoothstep(-2.0, 3.5, wallClear) * smoothstep(-108.0, -126.0, wp.x);
+          return vec3(mask, edgeDist, altarDist);
+        }
+        float inGrottoBox = step(88.0, wp.x) * step(wp.x, 245.0) * step(-370.0, wp.y) * step(wp.y, -142.0);
+        if (inGrottoBox > 0.5) {
+          float dMin = distToSeg2D(wp, vec2(102.0, -162.0), vec2(146.0, -182.0));
+          dMin = min(dMin, distToSeg2D(wp, vec2(146.0, -182.0), vec2(186.0, -210.0)));
+          dMin = min(dMin, distToSeg2D(wp, vec2(186.0, -210.0), vec2(212.0, -248.0)));
+          dMin = min(dMin, distToSeg2D(wp, vec2(212.0, -248.0), vec2(212.0, -290.0)));
+          dMin = min(dMin, distToSeg2D(wp, vec2(212.0, -290.0), vec2(192.0, -324.0)));
+          dMin = min(dMin, distToSeg2D(wp, vec2(192.0, -324.0), vec2(166.0, -346.0)));
+          float wallClear = 18.5 - dMin;
+          float mask = smoothstep(-2.0, 3.5, wallClear) * smoothstep(92.0, 114.0, wp.x);
+          return vec3(mask, wallClear, 999.0);
+        }
+        return vec3(0.0, 999.0, 999.0);
+      }
+
       void main() {
         vec2 wp = vWorldPos.xz;
         float distCam = length(cameraPosition - vWorldPos);
+        vec3 caveSDF = evalCaveWaterSDF(wp);
+        float inCave = caveSDF.x;
+        float caveEdgeDist = caveSDF.y;
+        float altarEdgeDist = caveSDF.z;
 
         // Single-pass 6-octave analytic wave derivatives — crystal smooth even centimeters away, ~2.7x faster!
         vec3 wgA = analyticWaveGrad(wp, uTime, distCam);
@@ -264,9 +307,32 @@ export function createRiverWater(scene) {
           microN = vec2(snoise(mp + vec2(e, 0.0)) - c0, snoise(mp + vec2(0.0, e)) - c0) / e * 0.036 * nearMask;
         }
 
+        // Subterranean cave lagoons are calm and glassy — dial back outdoor wind chop smoothly inside caves!
         float roughScale = mix(0.32, 1.72, clamp(uWaveAmp * 1.65, 0.0, 1.0)) * (1.0 - uStarWeight * 0.62);
-        vec2 nXY = wgA.xy * roughScale + microN;
-        float waveHeight = clamp(wgA.z * 0.96, 0.0, 1.0);
+        roughScale *= mix(1.0, 0.24, inCave);
+        vec2 nXY = wgA.xy * roughScale + microN * mix(1.0, 0.65, inCave);
+        float waveHeight = clamp(wgA.z * 0.96, 0.0, 1.0) * mix(1.0, 0.30, inCave);
+
+        // Natural per-pixel normal-mapped ripples gently lapping off cave rock walls & the Vault Altar Island!
+        if (inCave > 0.01) {
+          float warp = snoise(wp * 0.34 + vec2(uTime * 0.16, -uTime * 0.14)) * 1.45
+                     + snoise(wp * 0.85 - vec2(uTime * 0.22, uTime * 0.18)) * 0.45;
+          // Delicate radiating ripples around the Vault Altar Shrine island
+          if (altarEdgeDist < 16.0 && altarEdgeDist > -1.0) {
+            vec2 aDir = normalize(wp - vec2(-268.0, 455.0) + 0.0001);
+            float aWave = sin(altarEdgeDist * 2.35 - uTime * 1.65 + warp * 0.9) * exp(-max(altarEdgeDist, 0.0) * 0.22);
+            nXY += aDir * aWave * 0.048 * inCave;
+          }
+          // Subtle organic subterranean lapping wavelets near cavern rock ledges
+          if (caveEdgeDist < 10.0 && caveEdgeDist > -1.0) {
+            float eWave = sin(caveEdgeDist * 2.1 - uTime * 1.45 + warp * 1.25) * exp(-max(caveEdgeDist, 0.0) * 0.28);
+            vec2 wGrad = vec2(
+              snoise(wp * 0.55 + vec2(0.12, uTime * 0.25)) - snoise(wp * 0.55 - vec2(0.12, -uTime * 0.25)),
+              snoise(wp * 0.55 + vec2(-uTime * 0.22, 0.12)) - snoise(wp * 0.55 + vec2(-uTime * 0.22, -0.12))
+            );
+            nXY += wGrad * (0.045 + abs(eWave) * 0.065) * inCave;
+          }
+        }
 
         // Gentle concentric river ripples wrapping both colossal 360m statue rock bases
         for (int i = 0; i < 2; i++) {
@@ -361,15 +427,33 @@ export function createRiverWater(scene) {
         float centerShimmer = exp(-((wp.x) * (wp.x)) / 3600.0) * exp(-((wp.y - 60.0) * (wp.y - 60.0)) / 42000.0);
         col += vec3(1.0, 0.80, 0.50) * centerShimmer * (0.14 + 0.28 * waveHeight) * dawnOnly;
 
-        // Crisp lacy smooth-noise foam evaluated ONLY near banks/rocks (skips 2x snoise across open river!)
+        // Crisp organic lacy smooth-noise foam:
+        //  - Inside caves: evaluated strictly from exact per-pixel caveSDF (ZERO low-poly 22m triangle stripes!)
+        //    with delicate subtle rock-contact edge instead of heavy opaque white foam bands!
+        //  - Outdoors: organic broken lacy foam hugging riverbanks & rocks.
         float shoreLine = 0.0;
         float shoreRipple = 0.0;
-        if (vShoreDist < 22.0 && vShoreDist > -15.0) {
-          float fNoise = snoise(wp * 0.28 + vec2(0.0, uTime * 0.55)) * 0.6 + snoise(wp * 0.78 - vec2(uTime * 0.2, 0.0)) * 0.4;
-          shoreLine = (1.0 - smoothstep(0.0, 11.5 + fNoise * 5.2, vShoreDist)) * smoothstep(-14.0, 1.5, vShoreDist);
-          shoreRipple = (0.5 + 0.5 * sin(vShoreDist * 1.75 - uTime * 2.0 + fNoise * 2.8)) * (1.0 - smoothstep(0.0, 18.0, vShoreDist));
+        if (inCave > 0.01) {
+          if (caveEdgeDist < 5.5 && caveEdgeDist > -2.5) {
+            float cNoise = snoise(wp * 0.62 + vec2(0.0, uTime * 0.22)) * 0.55
+                         + snoise(wp * 1.55 - vec2(uTime * 0.18, 0.0)) * 0.30
+                         + snoise(wp * 3.10 + vec2(uTime * 0.14, uTime * 0.11)) * 0.15;
+            float lace = smoothstep(-0.18, 0.42, cNoise);
+            float contact = (1.0 - smoothstep(0.0, 2.2 + cNoise * 1.35, caveEdgeDist)) * smoothstep(-2.0, 0.35, caveEdgeDist);
+            shoreLine = contact * (0.28 + 0.72 * lace) * 0.32;
+          }
         }
-        float totalFoam = clamp(shoreLine * 0.72 + shoreRipple * 0.20 + wakeFoam + wfFoam * 0.86, 0.0, 0.90);
+        if (inCave < 0.99 && vShoreDist < 16.0 && vShoreDist > -10.0) {
+          float outWeight = 1.0 - inCave;
+          float fNoise = snoise(wp * 0.34 + vec2(0.0, uTime * 0.48)) * 0.55
+                       + snoise(wp * 0.95 - vec2(uTime * 0.22, 0.0)) * 0.30
+                       + snoise(wp * 2.15 + vec2(uTime * 0.15, uTime * 0.20)) * 0.15;
+          float outLine = (1.0 - smoothstep(0.0, 6.2 + fNoise * 3.4, vShoreDist)) * smoothstep(-9.0, 1.0, vShoreDist);
+          float outRip = (0.5 + 0.5 * sin(vShoreDist * 1.85 - uTime * 1.9 + fNoise * 3.2)) * (1.0 - smoothstep(0.0, 10.5, vShoreDist)) * smoothstep(-0.2, 0.45, fNoise);
+          shoreLine = mix(shoreLine, outLine * 0.62, outWeight);
+          shoreRipple = outRip * 0.10 * outWeight;
+        }
+        float totalFoam = clamp(shoreLine + shoreRipple + wakeFoam + wfFoam * 0.86, 0.0, 0.88);
 
         vec3 foamTint = mix(vec3(0.84, 0.90, 0.91), vec3(0.93, 0.99, 1.0), uGlacialWeight);
         foamTint = mix(foamTint, vec3(0.46, 0.60, 0.80), uStarWeight);

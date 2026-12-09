@@ -32,6 +32,11 @@ export function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
+function smoothMax(a, b, k = 28.0) {
+  const h = clamp(0.5 + (0.5 * (b - a)) / k, 0.0, 1.0);
+  return lerp(a, b, h) + k * h * (1.0 - h);
+}
+
 function hash2(ix, iz) {
   const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
   return n - Math.floor(n);
@@ -236,6 +241,8 @@ export function getCaveTunnelInfo(x, z) {
   if (!nearVault && !nearGrotto) {
     return {
       inside: false,
+      near: false,
+      inRockShell: false,
       carve: 0,
       caveId: null,
       caveName: null,
@@ -272,6 +279,8 @@ export function getCaveTunnelInfo(x, z) {
 
     // Only treat as subterranean cave zone once actually past the rock threshold (x < -134)
     const inDeep = clear > -1.0 && x < v.zoneThresholdX;
+    // Enclosed inside rock archway/tunnel/chamber walls once past the portal collar lip (x < -118)
+    const inRockShell = clear > 0 && x < -118.0;
     // Wide smooth terrain carving margin so 11.6m heightfield grid triangles stay 100% BEHIND the rock vault walls!
     const carveTun = 1.0 - smoothstep(v.halfWidth + 4.0, v.halfWidth + 24.0, pl.dist);
     const carveCh = 1.0 - smoothstep(ch.radius + 5.0, ch.radius + 26.0, chDist);
@@ -282,6 +291,7 @@ export function getCaveTunnelInfo(x, z) {
       result = {
         inside: clear > 0,
         near: clear > -18.0,
+        inRockShell,
         carve,
         caveId: 'vault',
         caveName: v.name,
@@ -300,6 +310,7 @@ export function getCaveTunnelInfo(x, z) {
   if (nearGrotto) {
     const g = CAVE_SPECS.grotto;
     const pl = closestPointOnPolyline2D(x, z, g.points);
+    const spl = closestPointOnPolyline2D(x, z, g.shellPoints);
     const clear = g.halfWidth - pl.dist;
     const rNorm = clamp(pl.dist / g.halfWidth, 0, 1);
     // Slight dome swell right near the crystal heart (segIdx 3..4)
@@ -307,11 +318,13 @@ export function getCaveTunnelInfo(x, z) {
     const archCeil = Math.max(5.5, (g.ceilingY + heartBoost) * Math.sqrt(Math.max(0.04, 1.0 - rNorm * rNorm * 0.88)));
     const carve = 1.0 - smoothstep(g.halfWidth + 5.0, g.halfWidth + 26.0, pl.dist);
     const inDeep = clear > -1.0 && (pl.segIdx >= 1 && pl.segIdx <= 6) && x > 116;
+    const inRockShell = clear > 0 && spl.dist < g.halfWidth + 1.5;
 
     if (!result || clear > bestClear) {
       result = {
         inside: clear > 0,
         near: clear > -18.0,
+        inRockShell,
         carve,
         caveId: 'grotto',
         caveName: g.name,
@@ -330,6 +343,7 @@ export function getCaveTunnelInfo(x, z) {
   return result || {
     inside: false,
     near: false,
+    inRockShell: false,
     carve: 0,
     caveId: null,
     caveName: null,
@@ -352,21 +366,21 @@ export function getCaveTunnelInfo(x, z) {
  * Kept strictly clear of both secret cave mouths (Vault x=-126 z=460, Grotto north/south portals).
  */
 export const BUTTRESS_SPECS = [
-  // East jagged crags tightly cradling Isildur's outer shoulder
+  // East jagged crags tightly cradling Isildur's outer shoulder (kept strictly clear of Grotto north portal at z=-156!)
   { pos: [232, -12, 68], scale: [148, 235, 132], ry: 0.42 },
-  { pos: [288, -14, -52], scale: [176, 285, 152], ry: 1.72 },
+  { pos: [322, -14, -12], scale: [158, 282, 134], ry: 0.28 },
   { pos: [228, -10, 186], scale: [118, 168, 114], ry: 2.75 },
-  // West dark sheer foreground cliff shoulder anchoring Anarion's horizontal cloak bridge
+  // West dark sheer foreground cliff shoulder anchoring Anarion's horizontal cloak bridge (clear of Vault z=455!)
   { pos: [-234, -10, 116], scale: [138, 182, 118], ry: 1.18 },
-  { pos: [-294, -12, 268], scale: [162, 224, 140], ry: 3.55 },
+  { pos: [-318, -12, 210], scale: [152, 224, 130], ry: 0.12 },
   // Upstream framing massifs along extended northern reach (kept strictly clear of Cave 1 at x=-124..-305, z=455!)
-  { pos: [-336, -12, 650], scale: [168, 225, 148], ry: 1.88 },
+  { pos: [-366, -12, 725], scale: [162, 225, 138], ry: 0.25 },
   { pos: [322, -12, 610], scale: [166, 236, 146], ry: 0.62 },
   // Broad solid mountain ridge far southwest of Cave 1 (never overlapping the Vault lagoon chamber!)
-  { pos: [-415, -14, 240], scale: [148, 224, 128], ry: 2.35 },
-  // Iconic receding sunlit misty canyon ridges behind the Gate (keeps Lake Nen Hithoel center clear!)
+  { pos: [-435, -14, 215], scale: [146, 224, 126], ry: 0.22 },
+  // Iconic receding sunlit misty canyon ridges behind the Gate (keeps Lake Nen Hithoel & Grotto exit clear!)
   { pos: [-295, -12, -505], scale: [188, 238, 162], ry: 0.78 },
-  { pos: [358, -12, -520], scale: [204, 244, 174], ry: 2.18 },
+  { pos: [425, -12, -610], scale: [195, 244, 164], ry: 0.35 },
   { pos: [-125, -16, -1290], scale: [295, 315, 235], ry: 1.92 },
   // Amon Hen (West) & Amon Lhaw (East) broad alpine massifs flanking wide Lake Nen Hithoel
   { pos: [-710, -18, -1140], scale: [440, 385, 390], ry: 0.52 },
@@ -380,6 +394,21 @@ export const BUTTRESS_SPECS = [
 
 // Broad twin-shouldered Fiordland island massif (base anchored at y = -16, beveled ridge top ~345m — ZERO witch-hat cone!)
 export const TOL_BRANDIR_SPEC = { pos: [255, -16, -1530], scale: [345, 375, 285], ry: 0.58 };
+
+// Grounded mountain shoulders flanking both secret caves (shared single source of truth with caves.js!)
+export const CAVE_FLANK_ROCKS = [
+  // Vault of Elendil framing mountain shoulders (up to 148m tall)
+  { pos: [-124, -10, 524], scale: [26, 92, 24], ry: 0.05 },
+  { pos: [-124, -10, 398], scale: [26, 94, 24], ry: 0.08 },
+  { pos: [-264, -10, 568], scale: [52, 134, 34], ry: 0.06 },
+  { pos: [-264, -10, 342], scale: [52, 130, 34], ry: 0.04 },
+  { pos: [-378, -10, 455], scale: [38, 148, 56], ry: 0.05 },
+  // Grotto of the Stars framing mountain shoulders (up to 94m tall)
+  { pos: [104, -10, -100], scale: [24, 84, 22], ry: 0.08 },
+  { pos: [88, -10, -234], scale: [24, 94, 24], ry: 0.14 },
+  { pos: [98, -10, -342], scale: [20, 82, 20], ry: 0.06 },
+  { pos: [242, -10, -396], scale: [26, 86, 24], ry: 0.10 },
+];
 
 /**
  * 4 grounded mountain-fed multi-tier waterfalls emerging strictly from carved alpine rock clefts!
@@ -427,16 +456,23 @@ export const RIVER_BOULDERS = [
  *  - Solid high headland above both secret caves, with cleanly depressed underwater beds (-9m) inside cave tunnels
  * Waterline sits at y = 0.
  */
-export function getTerrainHeight(x, z) {
+export function getTerrainHeight(x, z, carveCaves = true) {
   const cx = getRiverCenterX(z);
   const hw = getRiverHalfWidth(z);
   const dx = x - cx;
   const bankDist = Math.abs(dx) - hw;
 
-  // Quick river bottom check (excluding area inside East/West cave mouths)
+  // Quick river bottom check (always honor deep cave portal & interior channel carving!)
   if (bankDist < -10.0) {
     const depth = smoothstep(-10.0, -56.0, bankDist);
-    return -2.2 - depth * 28.0 + fbm2D(x * 0.015, z * 0.015, 3) * 4.5;
+    let riverBed = -2.2 - depth * 28.0 + fbm2D(x * 0.015, z * 0.015, 3) * 4.5;
+    if (carveCaves) {
+      const cave = getCaveTunnelInfo(x, z);
+      if (cave.carve > 0.001) {
+        riverBed = Math.min(riverBed, lerp(riverBed, -9.5, cave.carve));
+      }
+    }
+    return riverBed;
   }
 
   const isWest = dx < 0;
@@ -446,61 +482,61 @@ export function getTerrainHeight(x, z) {
   const tCliff = smoothstep(6.0, 124.0, bankDist);
   const tMountain = smoothstep(82.0, 480.0, bankDist);
 
-  const nMacro = fbm2D(x * 0.0056 + 2.4, z * 0.0056 - 1.3, 4);
-  const ridge = ridgedFbm2D(x * 0.0039 + 4.2, z * 0.0039 - 1.7, 4);
-  const fine = fbm2D(x * 0.019, z * 0.019, 3);
-  const strata = Math.sin(bankDist * 0.056 + z * 0.014 + nMacro * 3.8) * 11.5;
+  const nMacro = fbm2D(x * 0.0048 + 2.4, z * 0.0048 - 1.3, 4);
+  const ridge = ridgedFbm2D(x * 0.0036 + 4.2, z * 0.0036 - 1.7, 4);
+  const fine = fbm2D(x * 0.015, z * 0.015, 3);
+  // Domain-warped organic geological relief (replaces periodic sine-wave washboard ripples!)
+  const rockRelief = (fbm2D(x * 0.0095 + nMacro * 1.4, z * 0.0095 - nMacro * 1.2, 3) - 0.5) * 20.0;
 
-  // Monumental 220m - 375m broad fjord cliffs framing the Gate, softening into terraced forested banks upstream
-  const gorgeEnv = 0.64 + 0.52 * Math.exp(-(z * z) / (520 * 520));
+  // Cohesive monumental 240m - 365m glaciated Fiordland canyon walls framing the entire gorge
+  const gorgeEnv = 0.72 + 0.36 * Math.exp(-(z * z) / (580 * 580));
 
-  // Low sunrise notch carved behind Anarion on West cliff so golden sun bursts right past his shoulder
+  // Gentle natural sunrise pass behind Anarion on West cliff so golden dawn light streams cleanly past his shoulder
   let sunNotch = 1.0;
   if (isWest) {
-    const notchZ = Math.exp(-((z + 32) * (z + 32)) / (188 * 188));
-    const notchX = smoothstep(22.0, 148.0, bankDist) * (1.0 - smoothstep(320.0, 580.0, bankDist));
-    sunNotch = 1.0 - 0.58 * notchZ * notchX;
+    const notchZ = Math.exp(-((z + 32) * (z + 32)) / (205 * 205));
+    const notchX = smoothstep(28.0, 155.0, bankDist) * (1.0 - smoothstep(340.0, 620.0, bankDist));
+    sunNotch = 1.0 - 0.34 * notchZ * notchX;
   }
 
-  // Prominent rugged golden-ochre sunlit East cliff cradling Isildur
+  // Broad natural alpine ridge shoulder cradling Isildur on East bank (balanced with West gorge!)
   let eastButtress = 0;
   if (isEast) {
-    const bz = Math.exp(-((z - 45) * (z - 45)) / (175 * 175));
-    const bx = smoothstep(14.0, 125.0, bankDist);
-    eastButtress = bz * bx * 72.0;
+    const bz = Math.exp(-((z - 45) * (z - 45)) / (220 * 220));
+    const bx = smoothstep(18.0, 145.0, bankDist);
+    eastButtress = bz * bx * 28.0;
   }
 
-  // Gentler terraced mossy shelves along the extended Northern Approach (z = 360..980) for lush mixed cliff groves!
-  const northBench = smoothstep(340, 720, z) * 0.25;
+  // Consistent U-shaped glacial fjord profile softening naturally into terraced forested approach banks
+  const northBench = smoothstep(360, 760, z) * 0.22;
   let cliffH =
-    tShore * (24.0 * (1.0 - northBench * 1.45)) +
-    Math.pow(tCliff, 0.86 + northBench * 0.50) * (164.0 * gorgeEnv * sunNotch) +
-    tMountain * (232.0 * gorgeEnv * sunNotch) +
-    tCliff * (ridge * 96.0 * sunNotch + strata * 0.65 + (fine - 0.5) * 22.0) +
+    tShore * (22.0 * (1.0 - northBench * 1.35)) +
+    Math.pow(tCliff, 0.88 + northBench * 0.42) * (162.0 * gorgeEnv * sunNotch) +
+    tMountain * (228.0 * gorgeEnv * sunNotch) +
+    tCliff * (ridge * 92.0 * sunNotch + rockRelief + (fine - 0.5) * 16.0) +
     eastButtress;
 
-  // Natural glacial stepped horizontal terraces so trees, wild grass, ferns & vines grow on authentic rock ledges!
-  const benchWave = 44.0;
-  const hWarp = cliffH + (nMacro - 0.5) * 28.0;
-  const phase = (hWarp / benchWave) * Math.PI * 2;
-  const benchStrength = smoothstep(12.0, 48.0, bankDist) * (1.0 - smoothstep(240.0, 420.0, bankDist));
-  cliffH -= Math.sin(phase) * 7.8 * benchStrength;
+  // Subtle organic glacial bench easing (non-periodic, zero staircase zebra ripples!)
+  const hWarp = cliffH + (nMacro - 0.5) * 58.0;
+  const phase = (hWarp / 58.0) * Math.PI * 2;
+  const benchStrength = smoothstep(16.0, 56.0, bankDist) * (1.0 - smoothstep(230.0, 400.0, bankDist));
+  cliffH -= Math.sin(phase) * 2.4 * benchStrength;
 
-  // Softer broad wooded alpine ridges circling wide Lake Nen Hithoel (no jagged spikes!)
-  const lakeFactor = smoothstep(-250, -780, z);
-  cliffH = lerp(cliffH, cliffH * 0.60 + ridge * 88.0 * tCliff, lakeFactor);
+  // Cohesive broad alpine mountains encircling wide Lake Nen Hithoel (matches northern canyon geology!)
+  const lakeFactor = smoothstep(-240, -760, z);
+  cliffH = lerp(cliffH, cliffH * 0.68 + ridge * 92.0 * tCliff, lakeFactor);
 
-  // Soft glacial ridge plateau cap above 305m so distant mountains read as broad monumental alpine ranges
-  if (cliffH > 305.0) {
-    cliffH = 305.0 + (cliffH - 305.0) * 0.36;
+  // Smooth C2 hyperbolic alpine ridge roll-off (eliminates flat 305m tabletop kink across the horizon!)
+  if (cliffH > 250.0) {
+    cliffH = 250.0 + 118.0 * Math.tanh((cliffH - 250.0) / 145.0);
   }
 
   let h = lerp(-2.2, cliffH, smoothstep(-10.0, 14.0, bankDist));
 
   // Level shelf for high East Overlook Watch-Shrine at OVERLOOK_POS (158, 112, 365)
   const oDist = Math.hypot(x - OVERLOOK_POS.x, z - OVERLOOK_POS.z);
-  if (oDist < 42.0) {
-    h = lerp(h, OVERLOOK_POS.y, 1.0 - smoothstep(18.0, 42.0, oDist));
+  if (oDist < 46.0) {
+    h = lerp(h, OVERLOOK_POS.y, 1.0 - smoothstep(18.0, 46.0, oDist));
   }
 
   // Gentle West cove beach for ruined Gondorian quay at (-216, -482)
@@ -509,22 +545,28 @@ export function getTerrainHeight(x, z) {
     h = lerp(h, 2.5, 1.0 - smoothstep(24.0, 58.0, qDist));
   }
 
-  // Broad solid sunlit western spur receding south of the Gate
+  // Broad solid sunlit western spur receding south of the Gate (smooth-merged, zero seam!)
   if (z < -260 && z > -860 && x < -42) {
     const spur =
-      Math.exp(-((x + 245) * (x + 245)) / (175 * 175)) *
-      Math.exp(-((z + 520) * (z + 520)) / (225 * 225));
-    h = Math.max(h, spur * 198.0 + ridge * 32.0 * spur);
+      Math.exp(-((x + 245) * (x + 245)) / (185 * 185)) *
+      Math.exp(-((z + 520) * (z + 520)) / (235 * 235));
+    if (spur > 0.01) {
+      h = smoothMax(h, spur * 195.0 + ridge * 32.0 * spur, 28.0);
+    }
   }
 
-  // Solid broad cliff headland rising around Cave 1 (West z=455) & Cave 2 (East z=-250) so caves bore into REAL mountains!
+  // Solid broad cliff headland rising around Cave 1 (West z=455) & Cave 2 (East z=-250) blended organically!
   if (x < -118 && x > -390 && z > 350 && z < 560) {
-    const mound = Math.exp(-Math.pow((x + 250) / 115, 2) - Math.pow((z - 455) / 86, 2));
-    h = Math.max(h, 118.0 * mound + (nMacro * 34.0) * mound);
+    const mound = Math.exp(-Math.pow((x + 250) / 120, 2) - Math.pow((z - 455) / 92, 2));
+    if (mound > 0.01) {
+      h = smoothMax(h, 118.0 * mound + (nMacro * 34.0) * mound, 24.0);
+    }
   }
   if (x > 105 && x < 340 && z > -375 && z < -135) {
-    const headland = Math.exp(-Math.pow((x - 208) / 96, 2) - Math.pow((z + 252) / 98, 2));
-    h = Math.max(h, 145.0 * headland + (nMacro * 36.0) * headland);
+    const headland = Math.exp(-Math.pow((x - 208) / 102, 2) - Math.pow((z + 252) / 104, 2));
+    if (headland > 0.01) {
+      h = smoothMax(h, 145.0 * headland + (nMacro * 36.0) * headland, 24.0);
+    }
   }
 
   // Dedicated mountain headwall shoulders & carved alpine spillway cleft BEHIND every waterfall!
@@ -545,17 +587,17 @@ export function getTerrainHeight(x, z) {
     const topY = wf.y + wf.h * 0.5;
 
     // Sheer rock cliff backing right behind the water sheet + high mountain massif rising +105m above crest!
-    const sideEnv = Math.exp(-(dSide * dSide) / (78 * 78));
+    const sideEnv = Math.exp(-(dSide * dSide) / (82 * 82));
     if (dBack > -8.0 && sideEnv > 0.01) {
       const backRise = smoothstep(-8.0, 26.0, dBack);
-      const deepPeak = smoothstep(10.0, 92.0, dBack) * (1.0 - smoothstep(155.0, 235.0, dBack));
+      const deepPeak = smoothstep(10.0, 96.0, dBack) * (1.0 - smoothstep(160.0, 240.0, dBack));
       // Flanking left/right gorge walls sit +52m ABOVE the spillway lip right at dBack = 8..45m!
-      const cheekWall = smoothstep(wf.w * 0.36, wf.w * 1.15, dSide) * Math.exp(-(dSide * dSide) / (68 * 68));
+      const cheekWall = smoothstep(wf.w * 0.36, wf.w * 1.15, dSide) * Math.exp(-(dSide * dSide) / (72 * 72));
       const headwallTarget =
         topY * backRise +
-        cheekWall * 58.0 * smoothstep(-4.0, 24.0, dBack) +
-        deepPeak * (98.0 + nMacro * 38.0) * sideEnv;
-      h = Math.max(h, headwallTarget);
+        cheekWall * 54.0 * smoothstep(-4.0, 24.0, dBack) +
+        deepPeak * (94.0 + nMacro * 36.0) * sideEnv;
+      h = smoothMax(h, headwallTarget, 18.0);
 
       // Subtle carved mountain stream ravine chute feeding the waterfall crest from behind
       if (dBack > -6.0 && dBack < 44.0 && dSide < wf.w * 0.85) {
@@ -568,9 +610,11 @@ export function getTerrainHeight(x, z) {
   }
 
   // Smoothly carve deep navigable underwater floor (-9.5m) inside both Easter-egg caves!
-  const cave = getCaveTunnelInfo(x, z);
-  if (cave.carve > 0.001) {
-    h = lerp(h, -9.5, cave.carve);
+  if (carveCaves) {
+    const cave = getCaveTunnelInfo(x, z);
+    if (cave.carve > 0.001) {
+      h = lerp(h, -9.5, cave.carve);
+    }
   }
 
   return h;
@@ -593,12 +637,13 @@ export function getRiverCurrent(x, z) {
  * Push a 3D point outside a rotated Argonath statue's multi-zone collision envelope.
  */
 function pushOutOfStatue3D(x, y, z, s, isWest, pad) {
-  const cosR = Math.cos(-s.rotY);
-  const sinR = Math.sin(-s.rotY);
+  // Exact Three.js Y-up inverse rotation (world -> local by -rotY)
+  const cosW = Math.cos(s.rotY);
+  const sinW = Math.sin(s.rotY);
   const dx = x - s.x;
   const dz = z - s.z;
-  let lx = (dx * cosR - dz * sinR) / STATUE_SCALE;
-  let lz = (dx * sinR + dz * cosR) / STATUE_SCALE;
+  let lx = (dx * cosW - dz * sinW) / STATUE_SCALE;
+  let lz = (dx * sinW + dz * cosW) / STATUE_SCALE;
   let ly = y / STATUE_SCALE;
   const p = pad / STATUE_SCALE;
   let hit = false;
@@ -657,40 +702,111 @@ function pushOutOfStatue3D(x, y, z, s, isWest, pad) {
 
   if (!hit) return { x, y, z, hit: false };
 
-  const cosW = Math.cos(s.rotY);
-  const sinW = Math.sin(s.rotY);
   const mx = lx * STATUE_SCALE;
   const mz = lz * STATUE_SCALE;
   return {
-    x: s.x + mx * cosW - mz * sinW,
+    x: s.x + mx * cosW + mz * sinW,
     y: ly * STATUE_SCALE,
-    z: s.z + mx * sinW + mz * cosW,
+    z: s.z - mx * sinW + mz * cosW,
     hit: true,
   };
 }
 
 /**
- * Push a 3D point strictly outside a base-anchored fjord massif (origin at y = 0, summit at ~0.95 * scale.y).
+ * Exact rotated height-tapered 3D collision envelope matching the Blender-measured Fiordland
+ * massif geometry (`cliff_buttress_a.glb` X in [-1.47, 1.37], Z in [-1.17, 1.03], Y in [-0.18, 0.874];
+ * `tol_brandir.glb` X in [-1.58, 1.45], Z in [-1.24, 1.08], Y in [-0.18, 0.860]).
+ * Uses the exact Three.js right-handed Y-up rotation matrix so every rotated mountain is 100% aligned!
  */
-function pushOutOfBaseMassif(x, y, z, pos, scale, pad, factor = 0.88) {
-  const cy = pos[1] + scale[1] * 0.42;
-  const rx = scale[0] * factor + pad;
-  const ry = scale[1] * 0.56 + pad;
-  const rz = scale[2] * factor + pad;
-  const nx = (x - pos[0]) / rx;
-  const ny = (y - cy) / ry;
-  const nz = (z - pos[2]) / rz;
-  const distSq = nx * nx + ny * ny + nz * nz;
-  if (distSq < 1.0 && distSq > 1e-6) {
-    const inv = 1.0 / Math.sqrt(distSq);
-    return {
-      x: pos[0] + nx * inv * rx,
-      y: cy + ny * inv * ry,
-      z: pos[2] + nz * inv * rz,
-      hit: true,
-    };
+function pushOutOfBaseMassif(x, y, z, pos, scale, pad, factor = 1.0, ry = 0.0) {
+  const relY = (y - pos[1]) / Math.max(1.0, scale[1]);
+  const topY = pos[1] + scale[1] * 0.91 + pad;
+  if (y > topY || relY < -0.35) return { x, y, z, hit: false };
+
+  const cosW = Math.cos(ry);
+  const sinW = Math.sin(ry);
+  const dx = x - pos[0];
+  const dz = z - pos[2];
+  // Three.js Y-up inverse rotation (world -> local)
+  let lx = dx * cosW - dz * sinW;
+  let lz = dx * sinW + dz * cosW;
+
+  // Height-dependent radial taper enveloping 100% of measured GLB vertices across all 10 height slices
+  const tY = clamp(relY / 0.88, 0.0, 1.0);
+  const taper = 1.0 - Math.pow(tY, 1.22) * 0.40;
+  const rx = scale[0] * 1.56 * factor * taper + pad;
+  const rz = scale[2] * 1.26 * factor * taper + pad;
+
+  const nx = lx / rx;
+  const nz = lz / rz;
+  const horizSq = nx * nx + nz * nz;
+  if (horizSq >= 1.0) return { x, y, z, hit: false };
+
+  // Broad beveled alpine summit height right above (lx, lz)
+  const domeFrac = Math.sqrt(Math.max(0.0, 1.0 - horizSq * 0.72));
+  const localTopY = pos[1] + scale[1] * (0.72 + 0.19 * domeFrac) + pad;
+  if (y >= localTopY) return { x, y, z, hit: false };
+
+  // Choose minimum-energy escape: climb cleanly over crest if near top, else slide smoothly around rock wall!
+  const upPen = localTopY - y;
+  const distH = Math.sqrt(Math.max(1e-6, horizSq));
+  const outPen = (1.0 - distH) * Math.min(rx, rz);
+
+  let ny = y;
+  if (distH < 0.01 || (upPen < outPen * 1.15 && tY > 0.48)) {
+    ny = localTopY;
+  } else {
+    const inv = 1.0 / distH;
+    lx = nx * inv * rx;
+    lz = nz * inv * rz;
   }
-  return { x, y, z, hit: false };
+
+  return {
+    x: pos[0] + lx * cosW + lz * sinW,
+    y: ny,
+    z: pos[2] - lx * sinW + lz * cosW,
+    hit: true,
+  };
+}
+
+/**
+ * Evaluate exact exterior mountain height including UNCARVED gorge mountains AND sculpted cave
+ * overburden ridges & headwall collars — with an open vertical sky column ONLY inside the Vault's
+ * skylight oculus so Landroval can dive into the shrine lagoon while NEVER clipping through ANY
+ * cave mountain roof, headwall, or carved hillside skirt!
+ */
+function getExteriorHillHeight(x, z) {
+  const vCh = CAVE_SPECS.vault.chamber;
+  const skDist = Math.hypot(x - vCh.x, z - vCh.z);
+  if (skDist < vCh.skylightRadius - 1.5) {
+    // Open sunlit sky shaft directly above the Vault shrine altar!
+    return -9.5;
+  }
+
+  // Start with the FULL UNCARVED mountainside elevation so the 26m cave-floor carve skirt NEVER creates a hollow gap!
+  let h = getTerrainHeight(x, z, false);
+
+  const cave = getCaveTunnelInfo(x, z);
+  if (cave.near || cave.carve > 0.001) {
+    if (cave.caveId === 'vault') {
+      // Sculpted Vault portal headwall collar (-121, 461, up to ~92m) + overburden ridge (-132..-238) + chamber rim
+      const ridgeFalloff =
+        Math.exp(-Math.pow((z - 458) / 62, 2)) *
+        smoothstep(-108, -124, x) *
+        smoothstep(-355, -280, x);
+      const collarHeight = (CAVE_SPECS.vault.ceilingY + 64.0) * ridgeFalloff;
+      const rimMask = smoothstep(vCh.skylightRadius - 1.5, vCh.skylightRadius + 10.0, skDist) *
+        (1.0 - smoothstep(vCh.radius + 14.0, vCh.radius + 54.0, skDist));
+      const domeOverburden = (vCh.ceilingY + 42.0) * rimMask;
+      h = Math.max(h, collarHeight, domeOverburden);
+    } else if (cave.caveId === 'grotto') {
+      // Sculpted Grotto curving mountain headland overburden ridge + North/South portal headwall collars
+      const spl = closestPointOnPolyline2D(x, z, CAVE_SPECS.grotto.shellPoints);
+      const gFall = Math.exp(-Math.pow(spl.dist / 58.0, 2)) * smoothstep(88, 106, x);
+      h = Math.max(h, (CAVE_SPECS.grotto.ceilingY + 66.0) * gFall);
+    }
+  }
+  return h;
 }
 
 /**
@@ -761,18 +877,18 @@ export function resolveBoatCollision(x, z, boatRadius = 4.6) {
     // Base-anchored canyon buttresses (skip if inside a carved cave passage)
     if (!cave.inside) {
       for (const bs of BUTTRESS_SPECS) {
-        const res = pushOutOfBaseMassif(rx, 2.0, rz, bs.pos, bs.scale, boatRadius + 2.0, 0.84);
+        const res = pushOutOfBaseMassif(rx, 2.0, rz, bs.pos, bs.scale, boatRadius + 2.0, 0.92, bs.ry);
         if (res.hit) { rx = res.x; rz = res.z; hit = true; }
       }
     }
 
     // Tol Brandir island
-    const tb = pushOutOfBaseMassif(rx, 2.0, rz, TOL_BRANDIR_SPEC.pos, TOL_BRANDIR_SPEC.scale, boatRadius + 6.0, 0.88);
+    const tb = pushOutOfBaseMassif(rx, 2.0, rz, TOL_BRANDIR_SPEC.pos, TOL_BRANDIR_SPEC.scale, boatRadius + 6.0, 0.96, TOL_BRANDIR_SPEC.ry);
     if (tb.hit) { rx = tb.x; rz = tb.z; hit = true; }
 
-    // Ruined Gondorian wooden quay dock at (-216, -482)
-    const qc = Math.cos(-QUAY_SPEC.rotY);
-    const qs = Math.sin(-QUAY_SPEC.rotY);
+    // Ruined Gondorian wooden quay dock at (-216, -482) (exact Three.js Y-up rotation)
+    const qc = Math.cos(QUAY_SPEC.rotY);
+    const qs = Math.sin(QUAY_SPEC.rotY);
     const qdx = rx - QUAY_SPEC.x;
     const qdz = rz - QUAY_SPEC.z;
     const qlx = qdx * qc - qdz * qs;
@@ -785,10 +901,8 @@ export function resolveBoatCollision(x, z, boatRadius = 4.6) {
       let nlx = qlx, nlz = qlz;
       if (px < pz) nlx = 10 + Math.sign(qlx - 10 || 1) * hx;
       else nlz = Math.sign(qlz || 1) * hz;
-      const wc = Math.cos(QUAY_SPEC.rotY);
-      const ws = Math.sin(QUAY_SPEC.rotY);
-      rx = QUAY_SPEC.x + nlx * wc - nlz * ws;
-      rz = QUAY_SPEC.z + nlx * ws + nlz * wc;
+      rx = QUAY_SPEC.x + nlx * qc + nlz * qs;
+      rz = QUAY_SPEC.z - nlx * qs + nlz * qc;
       hit = true;
     }
 
@@ -813,19 +927,40 @@ export function resolveBoatCollision(x, z, boatRadius = 4.6) {
 }
 
 /**
- * Hard, non-penetrable 3D collision solver for the flyable Great Eagle.
- * Supports soaring straight through BOTH secret Easter-egg caves (below vault ceiling, inside side walls)!
+ * Hard, non-penetrable 4-pass 3D collision solver for the flyable Great Eagle.
+ * Enforces strict separation against EVERY gorge hill/cliff (via 3D surface-normal lateral sliding
+ * + 9-point wingspan clearance), rotated base-anchored Fiordland massifs, Tol Brandir, cave
+ * overburden ridges, Overlook shrine, and 360m Argonath Kings — while allowing seamless soaring
+ * through BOTH secret Easter-egg cave archways and the Vault's open skylight oculus!
  */
-export function resolveEagleCollision(x, y, z, radius = 6.2) {
-  let rx = clamp(x, -860, 860);
+export function resolveEagleCollision(x, y, z, radius = 8.8) {
+  let rx = clamp(x, -820, 820);
   let ry = clamp(y, 4.6, 590);
-  let rz = clamp(z, -1100, 960);
+  let rz = clamp(z, -1080, 950);
   let hitGround = false;
   let hitSolid = false;
 
-  for (let pass = 0; pass < 2; pass++) {
+  const wingSamples = [
+    [0, 0],
+    [radius, 0], [-radius, 0], [0, radius], [0, -radius],
+    [radius * 0.72, radius * 0.72], [-radius * 0.72, radius * 0.72],
+    [radius * 0.72, -radius * 0.72], [-radius * 0.72, -radius * 0.72],
+  ];
+
+  const isInOpenCaveCavity = (x0, y0, z0, caveInfo) => {
+    if (!caveInfo.inside) return false;
+    // Diving cleanly down through (or climbing straight out of) the Vault's open skylight oculus
+    if (caveInfo.caveId === 'vault' && caveInfo.underSkylight) return true;
+    // Inside the enclosed rock cave tunnel/chamber (below the stone vault ceiling)
+    if (caveInfo.inRockShell && y0 < caveInfo.ceilingY - 1.8) return true;
+    // Approaching right through an open portal mouth from the river (aligned inside the arch opening!)
+    if (!caveInfo.inRockShell && y0 < caveInfo.ceilingY - 3.2 && caveInfo.dist < caveInfo.halfWidth - 4.2) return true;
+    return false;
+  };
+
+  for (let pass = 0; pass < 4; pass++) {
     const cave = getCaveTunnelInfo(rx, rz);
-    const flyingInsideCave = cave.inside && ry < cave.ceilingY + 4.0;
+    const flyingInsideCave = isInOpenCaveCavity(rx, ry, rz, cave);
 
     // 1. Both 360m Argonath Kings
     for (const [s, isWest] of [[STATUE_POSITIONS.west, true], [STATUE_POSITIONS.east, false]]) {
@@ -833,32 +968,36 @@ export function resolveEagleCollision(x, y, z, radius = 6.2) {
       if (res.hit) { rx = res.x; ry = res.y; rz = res.z; hitSolid = true; }
     }
 
-    // 2. Sculpted canyon buttress massifs (base-anchored!)
+    // 2. Sculpted rotated base-anchored Fiordland canyon buttress massifs + cave-framing mountain shoulders!
     if (!flyingInsideCave) {
       for (const bs of BUTTRESS_SPECS) {
-        const res = pushOutOfBaseMassif(rx, ry, rz, bs.pos, bs.scale, radius + 3.0, 0.84);
+        const res = pushOutOfBaseMassif(rx, ry, rz, bs.pos, bs.scale, radius + 2.5, 1.02, bs.ry);
+        if (res.hit) { rx = res.x; ry = res.y; rz = res.z; hitSolid = true; }
+      }
+      for (const cf of CAVE_FLANK_ROCKS) {
+        const res = pushOutOfBaseMassif(rx, ry, rz, cf.pos, cf.scale, radius + 2.0, 1.0, cf.ry);
         if (res.hit) { rx = res.x; ry = res.y; rz = res.z; hitSolid = true; }
       }
     }
 
-    // 3. Tol Brandir island massif
-    const tb = pushOutOfBaseMassif(rx, ry, rz, TOL_BRANDIR_SPEC.pos, TOL_BRANDIR_SPEC.scale, radius + 8.0, 0.88);
+    // 3. Tol Brandir island massif (full rotated footprint matching tol_brandir.glb)
+    const tb = pushOutOfBaseMassif(rx, ry, rz, TOL_BRANDIR_SPEC.pos, TOL_BRANDIR_SPEC.scale, radius + 5.0, 1.08, TOL_BRANDIR_SPEC.ry);
     if (tb.hit) { rx = tb.x; ry = tb.y; rz = tb.z; hitSolid = true; }
 
     // 4. Low river boulders
-    if (ry < 36) {
+    if (ry < 40) {
       for (const b of RIVER_BOULDERS) {
-        const res = pushOutOfBaseMassif(rx, ry, rz, [b.x, -1.2, b.z], [b.r * 1.05, b.h * 1.05, b.r * 1.05], radius + 1.4, 0.92);
+        const res = pushOutOfBaseMassif(rx, ry, rz, [b.x, -1.2, b.z], [b.r * 1.12, b.h * 1.08, b.r * 1.08], radius + 1.4, 1.0, 0);
         if (res.hit) { rx = res.x; ry = Math.max(ry, res.y); rz = res.z; hitSolid = true; }
       }
     }
 
     // 5. East Overlook marble pavilion
-    if (ry > OVERLOOK_POS.y - 6 && ry < OVERLOOK_POS.y + 26) {
+    if (ry > OVERLOOK_POS.y - 6 && ry < OVERLOOK_POS.y + 28) {
       const odx = rx - OVERLOOK_POS.x;
       const odz = rz - OVERLOOK_POS.z;
       const od = Math.hypot(odx, odz);
-      const minOd = 13.5 + radius;
+      const minOd = 14.5 + radius;
       if (od < minOd && od > 0.001) {
         rx = OVERLOOK_POS.x + (odx / od) * minOd;
         rz = OVERLOOK_POS.z + (odz / od) * minOd;
@@ -866,25 +1005,42 @@ export function resolveEagleCollision(x, y, z, radius = 6.2) {
       }
     }
 
-    // 6. Cave vault walls & ceiling OR outdoor terrain floor
+    // 6. Airtight cave tunnel/dome rock walls & ceiling OR solid exterior mountains/cliffs + cave overburden!
     if (flyingInsideCave) {
-      if (cave.inDeepZone) {
-        const maxR = Math.max(3.5, cave.halfWidth - radius * 0.72);
-        if (cave.dist > maxR && cave.dist > 0.001) {
+      if (cave.inRockShell) {
+        // Keep wingspan strictly inside the sculpted stone vault walls from mouth to back wall!
+        const wallPad = Math.min(6.4, radius * 0.72);
+        const maxR = Math.max(4.5, cave.halfWidth - wallPad);
+        const inOpenRiverMouth = Math.abs(rx - getRiverCenterX(rz)) < getRiverHalfWidth(rz) - 10.0;
+        if (!inOpenRiverMouth && cave.dist > maxR && cave.dist > 0.001) {
           rx = cave.cx + ((rx - cave.cx) / cave.dist) * maxR;
           rz = cave.cz + ((rz - cave.cz) / cave.dist) * maxR;
           hitSolid = true;
         }
-        // Vaulted rock ceiling (except right beneath Vault's open skylight oculus so Eagle can dive right through!)
-        if (!cave.underSkylight && ry > cave.ceilingY - 4.0) {
-          ry = cave.ceilingY - 4.0;
-          hitSolid = true;
+        if (!cave.underSkylight) {
+          const maxCeil = cave.ceilingY - 4.0;
+          if (ry > maxCeil) {
+            ry = maxCeil;
+            hitSolid = true;
+          }
+        } else if (cave.caveId === 'vault' && ry > cave.ceilingY - 4.0 && ry < 86.0) {
+          // Keep Landroval centered inside the vertical stone skylight shaft while diving in / climbing out
+          const vCh = CAVE_SPECS.vault.chamber;
+          const sdx = rx - vCh.x;
+          const sdz = rz - vCh.z;
+          const sd = Math.hypot(sdx, sdz);
+          const maxSk = vCh.skylightRadius - 2.4;
+          if (sd > maxSk && sd > 0.001) {
+            rx = vCh.x + (sdx / sd) * maxSk;
+            rz = vCh.z + (sdz / sd) * maxSk;
+            hitSolid = true;
+          }
         }
       }
       if (cave.caveId === 'vault' && ry < CAVE_SPECS.vault.altarIsland.height + radius * 0.6) {
         const alt = CAVE_SPECS.vault.altarIsland;
         const ad = Math.hypot(rx - alt.x, rz - alt.z);
-        const minAd = alt.radius + radius * 0.7;
+        const minAd = alt.radius + radius * 0.65;
         if (ad < minAd && ad > 0.001) {
           rx = alt.x + ((rx - alt.x) / ad) * minAd;
           rz = alt.z + ((rz - alt.z) / ad) * minAd;
@@ -896,46 +1052,99 @@ export function resolveEagleCollision(x, y, z, radius = 6.2) {
         hitGround = true;
       }
     } else {
-      let maxG = Math.max(0, getTerrainHeight(rx, rz));
-      const offsets = [[radius, 0], [-radius, 0], [0, radius], [0, -radius]];
-      for (const [ox, oz] of offsets) {
-        maxG = Math.max(maxG, getTerrainHeight(rx + ox, rz + oz));
+      // Sample full 9-point wingspan footprint against FULL UNCARVED exterior mountains + cave overburden!
+      let maxG = 0.0;
+      let worstX = rx;
+      let worstZ = rz;
+      for (const [ox, oz] of wingSamples) {
+        const gh = getExteriorHillHeight(rx + ox, rz + oz);
+        if (gh > maxG) {
+          maxG = gh;
+          worstX = rx + ox;
+          worstZ = rz + oz;
+        }
       }
-      // Keep exterior high Eagle cleanly above cave outer mountain roof mounds (unless diving into open skylight!)
-      if (cave.inDeepZone && !cave.underSkylight) {
-        maxG = Math.max(maxG, cave.ceilingY + 28.0);
-      }
-      const minClearY = maxG + (maxG > 1.0 ? 7.5 : 4.6);
+      const clearance = maxG > 1.0 ? 8.4 : 4.6;
+      const minClearY = maxG + clearance;
       if (ry < minClearY) {
-        ry = minClearY;
-        hitGround = true;
+        const pen = minClearY - ry;
+        // Compute local terrain slope gradient so hitting a steep canyon cliff slides Landroval smoothly
+        // OUT away from the rock face (instead of clipping inside or teleporting 200m vertically!)
+        const eps = 5.0;
+        const gx = (getExteriorHillHeight(worstX + eps, worstZ) - getExteriorHillHeight(worstX - eps, worstZ)) / (2 * eps);
+        const gz = (getExteriorHillHeight(worstX, worstZ + eps) - getExteriorHillHeight(worstX, worstZ - eps)) / (2 * eps);
+        const gradLen = Math.hypot(gx, gz);
+        if (gradLen > 0.55 && pen > 2.5 && pass < 3) {
+          const invN = 1.0 / Math.sqrt(gx * gx + 1.0 + gz * gz);
+          const pushDist = Math.min(pen * 0.95, 18.0);
+          rx -= gx * invN * pushDist;
+          rz -= gz * invN * pushDist;
+          ry += invN * pushDist * 0.85;
+          hitSolid = true;
+          hitGround = true;
+        } else {
+          ry = minClearY;
+          hitGround = true;
+        }
       }
     }
   }
 
-  return { x: rx, y: clamp(ry, 4.6, 590), z: rz, hitGround, hitSolid };
+  // Final hard non-penetrable safety pass: re-enforces BOTH rotated mountain massifs AND full 9-point terrain!
+  const finalCave = getCaveTunnelInfo(rx, rz);
+  const inCaveFinal = isInOpenCaveCavity(rx, ry, rz, finalCave);
+  if (!inCaveFinal) {
+    for (const bs of BUTTRESS_SPECS) {
+      const res = pushOutOfBaseMassif(rx, ry, rz, bs.pos, bs.scale, radius + 2.5, 1.02, bs.ry);
+      if (res.hit) { rx = res.x; ry = Math.max(ry, res.y); rz = res.z; hitSolid = true; }
+    }
+    for (const cf of CAVE_FLANK_ROCKS) {
+      const res = pushOutOfBaseMassif(rx, ry, rz, cf.pos, cf.scale, radius + 2.0, 1.0, cf.ry);
+      if (res.hit) { rx = res.x; ry = Math.max(ry, res.y); rz = res.z; hitSolid = true; }
+    }
+    const tbFinal = pushOutOfBaseMassif(rx, ry, rz, TOL_BRANDIR_SPEC.pos, TOL_BRANDIR_SPEC.scale, radius + 5.0, 1.08, TOL_BRANDIR_SPEC.ry);
+    if (tbFinal.hit) { rx = tbFinal.x; ry = Math.max(ry, tbFinal.y); rz = tbFinal.z; hitSolid = true; }
+
+    let hardG = 0.0;
+    for (const [ox, oz] of wingSamples) {
+      hardG = Math.max(hardG, getExteriorHillHeight(rx + ox, rz + oz));
+    }
+    const hardMinY = hardG + (hardG > 1.0 ? 8.0 : 4.6);
+    if (ry < hardMinY) {
+      ry = hardMinY;
+      hitGround = true;
+    }
+  }
+
+  return { x: clamp(rx, -820, 820), y: clamp(ry, 4.6, 590), z: clamp(rz, -1080, 950), hitGround, hitSolid, inCave: inCaveFinal };
 }
 
 /**
- * Lightweight camera anti-clipping guard supporting BOTH outdoor flight AND inside-cave exploration.
+ * Hard camera anti-clipping guard supporting BOTH outdoor flight AND inside-cave exploration.
+ * Uses the exact same rotated massif envelopes, cave flank mountains, & 5-point uncarved hill footprint!
  */
-export function resolveCameraCollision(pos, pad = 2.4) {
+export function resolveCameraCollision(pos, pad = 3.2) {
   let x = pos.x;
   let y = pos.y;
   let z = pos.z;
 
   const cave = getCaveTunnelInfo(x, z);
-  const inCave = cave.inside && y < cave.ceilingY + 2.0;
+  const inCave = cave.inside && (
+    (cave.caveId === 'vault' && cave.underSkylight) ||
+    (cave.inRockShell && y < cave.ceilingY - 0.8) ||
+    (!cave.inRockShell && y < cave.ceilingY - 2.2 && cave.dist < cave.halfWidth - 2.5)
+  );
 
   for (const [s, isWest] of [[STATUE_POSITIONS.west, true], [STATUE_POSITIONS.east, false]]) {
-    const r = pushOutOfStatue3D(x, y, z, s, isWest, pad + 1.5);
+    const r = pushOutOfStatue3D(x, y, z, s, isWest, pad + 1.8);
     if (r.hit) { x = r.x; y = r.y; z = r.z; }
   }
 
   if (inCave) {
-    if (cave.inDeepZone) {
+    if (cave.inRockShell) {
       const maxR = Math.max(3.0, cave.halfWidth - pad);
-      if (cave.dist > maxR && cave.dist > 0.001) {
+      const inOpenRiverMouth = Math.abs(x - getRiverCenterX(z)) < getRiverHalfWidth(z) - 8.0;
+      if (!inOpenRiverMouth && cave.dist > maxR && cave.dist > 0.001) {
         x = cave.cx + ((x - cave.cx) / cave.dist) * maxR;
         z = cave.cz + ((z - cave.cz) / cave.dist) * maxR;
       }
@@ -947,13 +1156,52 @@ export function resolveCameraCollision(pos, pad = 2.4) {
     return;
   }
 
-  for (const bs of BUTTRESS_SPECS) {
-    const r = pushOutOfBaseMassif(x, y, z, bs.pos, bs.scale, pad, 0.82);
-    if (r.hit) { x = r.x; y = r.y; z = r.z; }
+  for (let pass = 0; pass < 2; pass++) {
+    for (const bs of BUTTRESS_SPECS) {
+      const r = pushOutOfBaseMassif(x, y, z, bs.pos, bs.scale, pad + 1.5, 1.02, bs.ry);
+      if (r.hit) { x = r.x; y = r.y; z = r.z; }
+    }
+    for (const cf of CAVE_FLANK_ROCKS) {
+      const r = pushOutOfBaseMassif(x, y, z, cf.pos, cf.scale, pad + 1.5, 1.0, cf.ry);
+      if (r.hit) { x = r.x; y = r.y; z = r.z; }
+    }
+    const tb = pushOutOfBaseMassif(x, y, z, TOL_BRANDIR_SPEC.pos, TOL_BRANDIR_SPEC.scale, pad + 2.0, 1.08, TOL_BRANDIR_SPEC.ry);
+    if (tb.hit) { x = tb.x; y = tb.y; z = tb.z; }
+
+    let g = Math.max(0, getExteriorHillHeight(x, z));
+    for (const [ox, oz] of [[pad, 0], [-pad, 0], [0, pad], [0, -pad]]) {
+      g = Math.max(g, getExteriorHillHeight(x + ox, z + oz));
+    }
+    if (y < g + pad) {
+      const eps = 4.0;
+      const gx = (getExteriorHillHeight(x + eps, z) - getExteriorHillHeight(x - eps, z)) / (2 * eps);
+      const gz = (getExteriorHillHeight(x, z + eps) - getExteriorHillHeight(x, z - eps)) / (2 * eps);
+      const gLen = Math.hypot(gx, gz);
+      if (gLen > 0.8 && pass === 0) {
+        const pen = Math.min(g + pad - y, 10.0);
+        const invN = 1.0 / Math.sqrt(gx * gx + 1.0 + gz * gz);
+        x -= gx * invN * pen;
+        z -= gz * invN * pen;
+        y += invN * pen * 0.9;
+      } else {
+        y = g + pad;
+      }
+    }
   }
-  const g = Math.max(0, getTerrainHeight(x, z));
-  if (y < g + pad) y = g + pad;
-  pos.set(x, Math.max(1.0, y), z);
+  for (const bs of BUTTRESS_SPECS) {
+    const r = pushOutOfBaseMassif(x, y, z, bs.pos, bs.scale, pad + 1.5, 1.02, bs.ry);
+    if (r.hit) { x = r.x; y = Math.max(y, r.y); z = r.z; }
+  }
+  for (const cf of CAVE_FLANK_ROCKS) {
+    const r = pushOutOfBaseMassif(x, y, z, cf.pos, cf.scale, pad + 1.5, 1.0, cf.ry);
+    if (r.hit) { x = r.x; y = Math.max(y, r.y); z = r.z; }
+  }
+  const tbF = pushOutOfBaseMassif(x, y, z, TOL_BRANDIR_SPEC.pos, TOL_BRANDIR_SPEC.scale, pad + 2.0, 1.08, TOL_BRANDIR_SPEC.ry);
+  if (tbF.hit) { x = tbF.x; y = Math.max(y, tbF.y); z = tbF.z; }
+
+  const finalG = Math.max(0, getExteriorHillHeight(x, z));
+  if (y < finalG + pad) y = finalG + pad;
+  pos.set(x, Math.max(1.2, y), z);
 }
 
 export function getZoneName(z, x = 0) {

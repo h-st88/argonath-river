@@ -225,39 +225,39 @@ function attachOarGripExtension(oarObj, side, textures) {
   });
 
   // Tapered turned oak shaft seamlessly extending the oar loom
-  const loom = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.032, extLen, 16), gripWoodMat);
+  const loom = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.032, extLen, 28), gripWoodMat);
   loom.rotation.z = side < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
   loom.position.set(tipX + inDir * (extLen * 0.5 - 0.04), tipY, tipZ);
   oarObj.add(loom);
 
   // Subtle aged-bronze ferrule band at the loom join (no glowing yellow ring!)
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0335, 0.0335, 0.024, 16), bronzeMat);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0335, 0.0335, 0.024, 28), bronzeMat);
   collar.rotation.z = Math.PI * 0.5;
   collar.position.set(tipX + inDir * 0.008, tipY, tipZ);
   oarObj.add(collar);
 
   // Hand-stitched ribbed dark-leather rowing grip wrap
   const gripLocalX = tipX + inDir * (extLen - 0.115); // +-0.850 local -> x_boat ≈ +-0.405m!
-  const handleWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.0275, 0.0285, 0.175, 16), wrapLeatherMat);
+  const handleWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.0275, 0.0285, 0.175, 28), wrapLeatherMat);
   handleWrap.rotation.z = Math.PI * 0.5;
   handleWrap.position.set(gripLocalX, tipY, tipZ);
   oarObj.add(handleWrap);
 
   // Subtle cord-wrap grip ribs for crisp close-up tactility
   for (let r = -3; r <= 3; r++) {
-    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.0282, 0.0022, 6, 16), wrapLeatherMat);
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.0282, 0.0022, 10, 24), wrapLeatherMat);
     rib.rotation.y = Math.PI * 0.5;
     rib.position.set(gripLocalX + r * 0.022, tipY, tipZ);
     oarObj.add(rib);
   }
 
   // Refined tapered dark-wood + antiqued bronze end-cap ferrule (replaces cartoonish gold sphere!)
-  const endRing = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.0275, 0.016, 16), bronzeMat);
+  const endRing = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.0275, 0.016, 28), bronzeMat);
   endRing.rotation.z = Math.PI * 0.5;
   endRing.position.set(tipX + inDir * (extLen - 0.022), tipY, tipZ);
   oarObj.add(endRing);
 
-  const endCap = new THREE.Mesh(new THREE.SphereGeometry(0.0255, 12, 10), gripWoodMat);
+  const endCap = new THREE.Mesh(new THREE.SphereGeometry(0.0255, 20, 16), gripWoodMat);
   endCap.scale.set(0.65, 1.0, 1.0);
   endCap.position.set(tipX + inDir * (extLen - 0.014), tipY, tipZ);
   oarObj.add(endCap);
@@ -394,6 +394,179 @@ export async function createBoats(scene, renderer, textures) {
 
   const _leftGripBoat = new THREE.Vector3();
   const _rightGripBoat = new THREE.Vector3();
+  const _bladeLeftW = new THREE.Vector3();
+  const _bladeRightW = new THREE.Vector3();
+  const _prowSprayW = new THREE.Vector3();
+
+  // Preallocated GPU water-spray & oar-splash particle pool (240 droplets/mist puffs, zero per-frame allocations!)
+  const SPRAY_COUNT = 240;
+  const spPos = new Float32Array(SPRAY_COUNT * 3);
+  const spVel = new Float32Array(SPRAY_COUNT * 3);
+  const spAge = new Float32Array(SPRAY_COUNT);
+  const spLife = new Float32Array(SPRAY_COUNT);
+  const spAlpha = new Float32Array(SPRAY_COUNT);
+  const spSize = new Float32Array(SPRAY_COUNT);
+  for (let i = 0; i < SPRAY_COUNT; i++) {
+    spPos[i * 3 + 1] = -999;
+    spAge[i] = 99;
+    spLife[i] = 1;
+    spAlpha[i] = 0;
+    spSize[i] = 1;
+  }
+  const spGeo = new THREE.BufferGeometry();
+  spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
+  spGeo.setAttribute('aAlpha', new THREE.BufferAttribute(spAlpha, 1));
+  spGeo.setAttribute('aSize', new THREE.BufferAttribute(spSize, 1));
+  const spMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uColor: { value: new THREE.Color('#eef7f8') },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aAlpha;
+      attribute float aSize;
+      varying float vAlpha;
+      void main() {
+        vAlpha = aAlpha;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * (185.0 / max(2.2, -mv.z)), 1.5, 22.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      varying float vAlpha;
+      void main() {
+        if (vAlpha <= 0.004) discard;
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float core = exp(-(d * d) / 0.055);
+        float mist = pow(max(0.0, 1.0 - d * 2.0), 1.8) * 0.55;
+        gl_FragColor = vec4(uColor, clamp((core + mist) * vAlpha, 0.0, 0.88));
+      }
+    `,
+  });
+  const splashPoints = new THREE.Points(spGeo, spMat);
+  splashPoints.frustumCulled = false;
+  scene.add(splashPoints);
+
+  let spCursor = 0;
+  let bowSprayAccum = 0;
+  function spawnSprayParticle(x, y, z, vx, vy, vz, life, size) {
+    const i = spCursor;
+    spCursor = (spCursor + 1) % SPRAY_COUNT;
+    const i3 = i * 3;
+    spPos[i3] = x;
+    spPos[i3 + 1] = y;
+    spPos[i3 + 2] = z;
+    spVel[i3] = vx;
+    spVel[i3 + 1] = vy;
+    spVel[i3 + 2] = vz;
+    spAge[i] = 0;
+    spLife[i] = life;
+    spSize[i] = size;
+    spAlpha[i] = 0.85;
+  }
+
+  function updateSpray(dt, elapsed, atmoState, getWaveHeight, { oarDipTriggered, curSin, sprinting, freezeForTitle, inCave }) {
+    const waveAmp = inCave ? atmoState.waterWaveAmp * 0.28 : atmoState.waterWaveAmp;
+    const w = atmoState.weights;
+    spMat.uniforms.uColor.value.setRGB(
+      0.98 * w.x + 0.94 * w.y + 0.72 * w.z,
+      0.95 * w.x + 0.99 * w.y + 0.84 * w.z,
+      0.88 * w.x + 1.0 * w.y + 0.98 * w.z
+    );
+
+    if (dt > 0 && !freezeForTitle) {
+      playerSkiff.group.updateMatrixWorld(true);
+      const emitOarBurst = (oarObj, side, count, power) => {
+        if (!oarObj) return;
+        const vW = side < 0 ? _bladeLeftW : _bladeRightW;
+        vW.set(side * 2.15, -0.14, 0.0).applyMatrix4(oarObj.matrixWorld);
+        const surfY = getWaveHeight(vW.x, vW.z, elapsed, waveAmp) + 0.05;
+        const by = Math.max(surfY, Math.min(vW.y, surfY + 0.35));
+        for (let k = 0; k < count; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const radSpd = (0.45 + Math.random() * 1.45) * power;
+          spawnSprayParticle(
+            vW.x + (Math.random() - 0.5) * 0.45,
+            by + Math.random() * 0.14,
+            vW.z + (Math.random() - 0.5) * 0.45,
+            state.vx * 0.22 + Math.cos(ang) * radSpd,
+            (1.35 + Math.random() * 2.25) * power,
+            state.vz * 0.22 + Math.sin(ang) * radSpd,
+            0.42 + Math.random() * 0.44,
+            0.22 + Math.random() * 0.34
+          );
+        }
+      };
+
+      const power = sprinting ? 1.38 : state.autoCruise ? 0.82 : 1.05;
+      if (oarDipTriggered) {
+        emitOarBurst(playerSkiff.leftOar, -1, sprinting ? 20 : 14, power);
+        emitOarBurst(playerSkiff.rightOar, 1, sprinting ? 20 : 14, power);
+      } else if (state.isRowing && curSin > 0.18 && Math.random() < Math.min(0.85, dt * 32)) {
+        emitOarBurst(playerSkiff.leftOar, -1, 1, power * 0.72);
+        emitOarBurst(playerSkiff.rightOar, 1, 1, power * 0.72);
+      }
+
+      // Continuous bow-cut water spray peeling off port & starboard of the swan prow when moving fast
+      const absSpd = Math.abs(state.speed);
+      if (absSpd > 2.8) {
+        const rate = clamp((absSpd - 2.6) * 6.5, 4, 64);
+        bowSprayAccum += dt * rate;
+        const rx = Math.cos(state.yaw);
+        const rz = -Math.sin(state.yaw);
+        while (bowSprayAccum >= 1) {
+          bowSprayAccum -= 1;
+          const side = Math.random() < 0.5 ? -1 : 1;
+          _prowSprayW.set(side * (0.28 + Math.random() * 0.18), 0.14, -3.18 - Math.random() * 0.55).applyMatrix4(playerSkiff.group.matrixWorld);
+          const surfY = getWaveHeight(_prowSprayW.x, _prowSprayW.z, elapsed, waveAmp) + 0.04;
+          const latSpd = (0.75 + Math.random() * 1.15) * clamp(absSpd / 8.0, 0.5, 1.75);
+          spawnSprayParticle(
+            _prowSprayW.x,
+            surfY + Math.random() * 0.12,
+            _prowSprayW.z,
+            state.vx * 0.35 + rx * side * latSpd + (Math.random() - 0.5) * 0.4,
+            (0.65 + Math.random() * 1.25) * clamp(absSpd / 7.5, 0.55, 1.65),
+            state.vz * 0.35 + rz * side * latSpd + (Math.random() - 0.5) * 0.4,
+            0.36 + Math.random() * 0.38,
+            0.16 + Math.random() * 0.24
+          );
+        }
+      }
+    }
+
+    let anyActive = false;
+    for (let i = 0; i < SPRAY_COUNT; i++) {
+      if (spAge[i] >= spLife[i]) {
+        if (spAlpha[i] !== 0) {
+          spAlpha[i] = 0;
+          spPos[i * 3 + 1] = -999;
+        }
+        continue;
+      }
+      anyActive = true;
+      spAge[i] += dt;
+      const t = clamp(spAge[i] / spLife[i], 0, 1);
+      const i3 = i * 3;
+      spVel[i3 + 1] -= 8.8 * dt;
+      spVel[i3] *= Math.exp(-1.2 * dt);
+      spVel[i3 + 2] *= Math.exp(-1.2 * dt);
+      spPos[i3] += spVel[i3] * dt;
+      spPos[i3 + 1] += spVel[i3 + 1] * dt;
+      spPos[i3 + 2] += spVel[i3 + 2] * dt;
+      spAlpha[i] = Math.sin(Math.min(1, t * 4.5) * Math.PI * 0.5) * Math.pow(1.0 - t, 1.55) * 0.72;
+    }
+    splashPoints.visible = anyActive;
+    if (anyActive) {
+      spGeo.attributes.position.needsUpdate = true;
+      spGeo.attributes.aAlpha.needsUpdate = true;
+      spGeo.attributes.aSize.needsUpdate = true;
+    }
+  }
 
   function syncTransform(dt, elapsed, waveAmp, getWaveHeight, instant = false) {
     const wh = getWaveHeight(state.x, state.z, elapsed, waveAmp);
@@ -647,6 +820,7 @@ export async function createBoats(scene, renderer, textures) {
     playerSkiff.lanternHaloMat.opacity = clamp(0.18 + pGlow * 0.36, 0.08, 0.92);
 
     syncTransform(dt, elapsed, inCave ? atmoState.waterWaveAmp * 0.28 : atmoState.waterWaveAmp, getWaveHeight);
+    updateSpray(dt, elapsed, atmoState, getWaveHeight, { oarDipTriggered, curSin, sprinting, freezeForTitle, inCave });
 
     for (const c of companions) {
       if (!freezeForTitle) {
@@ -675,5 +849,5 @@ export async function createBoats(scene, renderer, textures) {
     return { oarDipTriggered };
   }
 
-  return { playerSkiff, companions, state, resetToStart, update };
+  return { playerSkiff, companions, state, resetToStart, update, splashPoints };
 }

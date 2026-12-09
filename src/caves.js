@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAVE_SPECS, fbm2D, clamp } from './river.js';
+import { CAVE_SPECS, CAVE_FLANK_ROCKS, fbm2D, clamp } from './river.js';
 
 /**
  * REALISTIC SUBTERRANEAN GEOLOGY — Two navigable Easter-egg caves carved inside the Anduin gorge
@@ -312,14 +312,14 @@ function buildPortalBeacon(pos, stoneMat, bronzeMat, textures, halos) {
   g.position.set(pos[0], 0, pos[2]);
 
   const h = pos[1];
-  const basePlinth = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.4, h + 3.0, 8), stoneMat);
+  const basePlinth = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.4, h + 3.0, 20), stoneMat);
   basePlinth.position.y = (h - 3.0) * 0.5;
   g.add(basePlinth);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.2, 0.85, 8), stoneMat);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.2, 0.85, 20), stoneMat);
   cap.position.y = h - 0.1;
   g.add(cap);
 
-  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 0.85, 0.95, 8), bronzeMat);
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 0.85, 0.95, 20), bronzeMat);
   bowl.position.y = h + 0.65;
   g.add(bowl);
 
@@ -388,7 +388,205 @@ function createSkylightBeamMaterial() {
   });
 }
 
-export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null) {
+/**
+ * Solid watertight sculpted mountain headwall façade collar framing each cave portal arch.
+ * Extends cleanly from just outside the vaulted arch rim (`halfW x ceilH`) outward +48m left/right
+ * and +60m upward deep into the surrounding canyon cliff terrain — eliminating ALL sky gaps around
+ * cave entrances while NEVER intruding into the navigable subterranean waterway!
+ */
+function buildPortalHeadwallCollar(cx, cz, faceYaw, halfW, ceilH, seed = 1) {
+  const rx = Math.cos(faceYaw);
+  const rz = -Math.sin(faceYaw);
+  const fx = Math.sin(faceYaw);
+  const fz = Math.cos(faceYaw);
+
+  const segsU = 44;
+  const segsR = 12;
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const indices = [];
+
+  for (let ir = 0; ir <= segsR; ir++) {
+    const tr = ir / segsR;
+    // Inner arch sleeve (tr=0..0.16) -> rugged cliff brow (tr=0.16..0.85) -> buried rear skirt (tr=0.85..1.0)
+    let expandW, expandH, fwd;
+    if (tr < 0.16) {
+      const k = tr / 0.16;
+      expandW = 0.8 + k * 2.2;
+      expandH = 0.6 + k * 2.0;
+      fwd = -12.0 + k * 14.8; // tucked 12m back along tunnel exterior -> flush brow at +2.8m
+    } else if (tr < 0.86) {
+      const k = (tr - 0.16) / 0.70;
+      const ks = k * k * (3.0 - 2.0 * k);
+      expandW = 3.0 + ks * 54.0;
+      expandH = 2.6 + ks * 62.0;
+      fwd = 3.2 - ks * 18.0; // stays proud of overburden skirt while merging seamlessly deep into mountainside!
+    } else {
+      const k = (tr - 0.86) / 0.14;
+      expandW = 57.0 + k * 8.0;
+      expandH = 64.6 + k * 6.0;
+      fwd = -14.8 - k * 18.0; // sealed rear anchor inside mountain
+    }
+
+    for (let iu = 0; iu <= segsU; iu++) {
+      const u = iu / segsU;
+      const ang = -0.34 + u * (Math.PI + 0.68);
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+
+      const n1 = fbm2D(ca * 2.6 + tr * 3.1 + seed, sa * 2.6 - tr * 2.4 + seed * 0.7, 3) - 0.5;
+      const n2 = fbm2D(ca * 6.4 - seed, tr * 7.2 + sa * 5.2, 2) - 0.5;
+      const rough = (tr > 0.12 ? 1.0 : tr / 0.12) * (n1 * 5.8 + n2 * 1.9);
+
+      const lx = ca * (halfW + expandW + rough * 0.6);
+      let ly = sa * (ceilH + expandH + rough * 0.55);
+      // Extend bottom left/right bank aprons solidly below waterline (-11m)
+      if (sa < 0) ly = Math.min(ly, -11.0);
+      const lz = fwd + rough * 0.85;
+
+      const wx = cx + rx * lx + fx * lz;
+      const wz = cz + rz * lx + fz * lz;
+
+      positions.push(wx, ly, wz);
+      uvs.push(u * 4.0, tr * 3.0);
+
+      // Harmonized cool ash-slate Gondorian granite matching the Argonath statues & gorge cliffs
+      let sh = 0.54 + n1 * 0.16 + Math.min(0.16, Math.max(0, ly) * 0.0020);
+      if (tr < 0.22) sh *= 0.72 + (tr / 0.22) * 0.28; // natural recessed shadow inside cave mouth lip
+      let cr = sh * 0.94;
+      let cg = sh * 0.98;
+      let cb = sh * 1.03;
+      if (ly < 10.0) {
+        const wet = 1.0 - clamp((ly + 3.0) / 13.0, 0, 1);
+        cr *= 1.0 - wet * 0.45;
+        cg *= 1.0 - wet * 0.40;
+        cb *= 1.0 - wet * 0.36;
+      }
+      if (ly > ceilH + 18.0 && tr > 0.45) {
+        const moss = clamp((ly - (ceilH + 18.0)) / 24.0, 0, 1) * clamp(n1 + 0.55, 0, 1) * 0.45;
+        cr = cr * (1 - moss) + 0.24 * moss;
+        cg = cg * (1 - moss) + 0.38 * moss;
+        cb = cb * (1 - moss) + 0.19 * moss;
+      }
+      colors.push(clamp(cr, 0.12, 0.95), clamp(cg, 0.12, 0.95), clamp(cb, 0.12, 0.95));
+    }
+  }
+
+  const stride = segsU + 1;
+  for (let ir = 0; ir < segsR; ir++) {
+    for (let iu = 0; iu < segsU; iu++) {
+      const a = ir * stride + iu;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Continuous sculpted mountain overburden ridge spanning cleanly over a carved cave tunnel
+ * from left cliff flank -> over vault roof -> right cliff flank (dipping solidly below waterline
+ * OUTSIDE the tunnel walls so ZERO flat floating underside edges ever appear, while NEVER
+ * intruding into the navigable subterranean waterway!).
+ */
+function buildTunnelOverburdenRidge(curvePts, halfW, baseCeilH, { segsU = 36, segsV = 26, heartBoost = 0, ridgeHeight = 46.0, skirtSpread = 48.0, seed = 21 } = {}) {
+  const curve = new THREE.CatmullRomCurve3(curvePts.map(([x, z]) => new THREE.Vector3(x, 0, z)));
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const indices = [];
+
+  for (let iu = 0; iu <= segsU; iu++) {
+    const u = iu / segsU;
+    const pt = curve.getPoint(u);
+    const tan = curve.getTangent(u).normalize();
+    const right = new THREE.Vector3(tan.z, 0, -tan.x).normalize();
+
+    const midSwell = Math.sin(u * Math.PI);
+    const localCeil = baseCeilH + Math.pow(midSwell, 1.3) * heartBoost;
+    // Gently dome higher toward the middle of the headland, tapering smoothly to the portal brow at u=0,1
+    const crestLift = 12.0 + midSwell * ridgeHeight;
+
+    for (let iv = 0; iv <= segsV; iv++) {
+      const v = iv / segsV; // 0 = left far flank (-1) -> 0.5 = summit over tunnel -> 1 = right far flank (+1)
+      const s = (v - 0.5) * 2.0; // -1..+1
+      const as = Math.abs(s);
+
+      // Lateral span sweeps from tunnel centerline out past halfW + skirtSpread into solid mountainside!
+      const lat = s * (halfW + skirtSpread);
+      const wx0 = pt.x + right.x * lat;
+      const wz0 = pt.z + right.z * lat;
+
+      const n1 = fbm2D(wx0 * 0.022 + seed, wz0 * 0.022 - seed * 0.7, 3) - 0.5;
+      const n2 = fbm2D(wx0 * 0.055 - seed, wz0 * 0.055 + seed * 1.3, 2) - 0.5;
+
+      // Broad natural glaciated ridge cross-section:
+      //  - Over tunnel roof (|lat| <= halfW + 4): stays strictly ABOVE localCeil + 3.5m!
+      //  - Outside tunnel walls (|lat| > halfW + 6): slopes naturally down below waterline (-14m) into terrain!
+      const roofProfile = Math.cos(Math.min(1.0, as) * Math.PI * 0.5);
+      let y = -14.0 + Math.pow(Math.max(0.0, roofProfile), 0.78) * (localCeil + crestLift + 14.0);
+      y += (n1 * 18.0 + n2 * 5.5) * (0.25 + 0.75 * roofProfile);
+
+      // Strictly guarantee ZERO intrusion inside tunnel ceiling/walls!
+      const absLat = Math.abs(lat);
+      if (absLat < halfW + 3.5) {
+        const minRoofY = localCeil + 3.2 + Math.abs(n1) * 4.0;
+        if (y < minRoofY) y = minRoofY;
+      }
+
+      positions.push(wx0, y, wz0);
+      uvs.push(u * 4.0, v * 4.0);
+
+      let sh = 0.55 + n1 * 0.16 + clamp(y / 140.0, 0, 0.16);
+      let cr = sh * 0.94;
+      let cg = sh * 0.98;
+      let cb = sh * 1.03;
+      if (y < 10.0) {
+        const wet = 1.0 - clamp((y + 3.0) / 13.0, 0, 1);
+        cr *= 1.0 - wet * 0.44;
+        cg *= 1.0 - wet * 0.39;
+        cb *= 1.0 - wet * 0.35;
+      } else if (as < 0.58 && y > localCeil + 8.0) {
+        const moss = (1.0 - as / 0.58) * clamp(n1 + 0.60, 0, 1) * 0.52;
+        cr = cr * (1 - moss) + 0.24 * moss;
+        cg = cg * (1 - moss) + 0.39 * moss;
+        cb = cb * (1 - moss) + 0.19 * moss;
+      }
+      colors.push(clamp(cr, 0.14, 0.94), clamp(cg, 0.14, 0.94), clamp(cb, 0.14, 0.94));
+    }
+  }
+
+  const stride = segsV + 1;
+  for (let iu = 0; iu < segsU; iu++) {
+    for (let iv = 0; iv < segsV; iv++) {
+      const a = iu * stride + iv;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null, portalFacadeMat = null) {
   const rand = seededRand(88412);
   const group = new THREE.Group();
   group.name = 'SecretEasterEggCaves';
@@ -636,24 +834,39 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
   vaultDome.receiveShadow = true;
   group.add(vaultDome);
 
-  // Rugged multi-boulder natural stone portal arches at entrance & dome threshold
+  // Rugged multi-boulder natural stone portal arches + watertight mountain headwall façade + organic overburden ridge!
+  const facadeMat = portalFacadeMat || caveRockMat;
+  const vaultFacade = new THREE.Mesh(
+    buildPortalHeadwallCollar(-121, 461, Math.PI * 0.5, vSpec.halfWidth, vSpec.ceilingY, 3.7),
+    facadeMat
+  );
+  vaultFacade.receiveShadow = true;
+  group.add(vaultFacade);
+  const vaultOverburden = new THREE.Mesh(
+    buildTunnelOverburdenRidge(
+      [[-132, 461], [-164, 459], [-200, 457], [-238, 455]],
+      vSpec.halfWidth + 2.0,
+      vSpec.ceilingY + 1.5,
+      { segsU: 28, segsV: 24, heartBoost: 2.5, ridgeHeight: 42.0, skirtSpread: 50.0, seed: 31 }
+    ),
+    facadeMat
+  );
+  vaultOverburden.receiveShadow = true;
+  group.add(vaultOverburden);
   addNaturalRockArch(-121, 461, Math.PI * 0.5, vSpec.halfWidth, vSpec.ceilingY, 3.1);
   addNaturalRockArch(-228, 455, Math.PI * 0.5, vSpec.halfWidth + 0.5, vSpec.ceilingY + 0.8, 7.4);
 
-  // Outer mountain cliff rock framing & roof caps anchored strictly ABOVE vault ceiling
+  // Grounded base-anchored outer mountain shoulders surrounding the Vault chamber (ZERO floating flat-bottomed slabs!)
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2;
-    const r = vCh.skylightRadius + 15.0;
+    const r = vCh.skylightRadius + 16.5;
     const sy = 22.0 + (i % 3) * 6;
-    addRock(vCh.x + Math.cos(a) * r, vCh.ceilingY + sy * 0.24, vCh.z + Math.sin(a) * r, 13.5, sy, 12.5, a + 0.5);
+    addRock(vCh.x + Math.cos(a) * r, vCh.ceilingY + sy * 0.22, vCh.z + Math.sin(a) * r, 12.0, sy, 11.5, a + 0.5);
   }
-  addRock(-124, -10, 504, 28, 90, 26, 0.4);
-  addRock(-124, -10, 418, 28, 92, 26, 2.1);
-  addRock(-136, 46.0, 460, 30, 52, 50, 1.3);
-  addRock(-178, 50.0, 460, 44, 68, 58, 0.8);
-  addRock(-264, -10, 538, 56, 134, 38, 0.7);
-  addRock(-264, -10, 372, 58, 130, 38, 1.9);
-  addRock(-350, -10, 455, 44, 148, 60, 3.1);
+  for (let i = 0; i < 5; i++) {
+    const cf = CAVE_FLANK_ROCKS[i];
+    addRock(cf.pos[0], cf.pos[1], cf.pos[2], cf.scale[0], cf.scale[1], cf.scale[2], cf.ry);
+  }
 
   // Irregular wet shoreline boulders breaking up every straight interior waterline edge inside Vault!
   const shoreBoulderGeo = new THREE.DodecahedronGeometry(1.0, 2);
@@ -719,32 +932,32 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
     const r = alt.radius * (0.78 + (i % 3) * 0.11);
     pushShoreBoulder(alt.x + Math.cos(a) * r, -0.3 + (i % 2) * 0.6, alt.z + Math.sin(a) * r, 2.5 + (i % 3) * 0.6, 1.9 + (i % 2) * 0.55, 2.4 + (i % 2) * 0.5, a + 0.4);
   }
-  const coreRock = new THREE.Mesh(new THREE.CylinderGeometry(alt.radius * 0.88, alt.radius * 1.06, 5.4, 16), matrixRockMat);
+  const coreRock = new THREE.Mesh(new THREE.CylinderGeometry(alt.radius * 0.88, alt.radius * 1.06, 5.4, 28), matrixRockMat);
   coreRock.position.y = -1.4;
   shrine.add(coreRock);
 
   for (let t = 0; t < 3; t++) {
     const r = alt.radius * (0.82 - t * 0.16);
-    const step = new THREE.Mesh(new THREE.CylinderGeometry(r, r + 0.34, 0.72, 24), marbleMat);
+    const step = new THREE.Mesh(new THREE.CylinderGeometry(r, r + 0.34, 0.72, 36), marbleMat);
     step.position.y = 1.45 + t * 0.68;
     step.receiveShadow = true;
     shrine.add(step);
   }
 
   const runeRing = new THREE.Mesh(
-    new THREE.RingGeometry(2.85, 3.25, 36),
+    new THREE.RingGeometry(2.85, 3.25, 48),
     new THREE.MeshBasicMaterial({ color: '#78e8f8', side: THREE.DoubleSide, transparent: true, opacity: 0.76 })
   );
   runeRing.rotation.x = -Math.PI / 2;
   runeRing.position.y = 3.20;
   shrine.add(runeRing);
 
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.52, 3.4, 12), marbleMat);
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.52, 3.4, 24), marbleMat);
   plinth.position.y = 4.85;
   shrine.add(plinth);
 
   for (const s of [-1, 1]) {
-    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 8.6, 12), marbleMat);
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 8.6, 24), marbleMat);
     pillar.position.set(-2.4, 7.2, s * 2.9);
     pillar.rotation.x = s * -0.10;
     shrine.add(pillar);
@@ -752,7 +965,7 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
     cap.position.set(-2.4, 11.4, s * 3.3);
     shrine.add(cap);
   }
-  const archSpan = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.34, 8, 24, Math.PI), marbleMat);
+  const archSpan = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.34, 16, 36, Math.PI), marbleMat);
   archSpan.position.set(-2.4, 11.4, 0);
   archSpan.rotation.y = Math.PI * 0.5;
   shrine.add(archSpan);
@@ -761,10 +974,10 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
     const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
     const bx = Math.cos(a) * 4.45;
     const bz = Math.sin(a) * 4.45;
-    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 2.2, 6), bronzeMat);
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 2.2, 18), bronzeMat);
     stand.position.set(bx, 3.0, bz);
     shrine.add(stand);
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.32, 0.55, 8), bronzeMat);
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.32, 0.55, 20), bronzeMat);
     cup.position.set(bx, 4.15, bz);
     shrine.add(cup);
     const ember = new THREE.Mesh(new THREE.OctahedronGeometry(0.44, 1), new THREE.MeshBasicMaterial({ color: '#ffe39c' }));
@@ -792,16 +1005,16 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
     new THREE.IcosahedronGeometry(0.88, 2),
     new THREE.MeshStandardMaterial({ color: '#fff4d4', emissive: '#ffd276', emissiveIntensity: 2.2, roughness: 0.08, metalness: 0.2 })
   ));
-  const crownRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.14, 10, 32), goldRelicMat);
+  const crownRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.14, 16, 48), goldRelicMat);
   crownRing.rotation.x = Math.PI * 0.5;
   crownRing.position.y = -0.35;
   relicGroup.add(crownRing);
-  const outerAstrolabe = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.075, 8, 36), goldRelicMat);
+  const outerAstrolabe = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.075, 14, 48), goldRelicMat);
   outerAstrolabe.rotation.z = 0.42;
   relicGroup.add(outerAstrolabe);
   for (let i = 0; i < 7; i++) {
     const a = (i / 7) * Math.PI * 2;
-    const sp = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.15, 5), goldRelicMat);
+    const sp = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.15, 12), goldRelicMat);
     sp.position.set(Math.cos(a) * 1.52, 0.28, Math.sin(a) * 1.52);
     sp.rotation.z = -Math.cos(a) * 0.18;
     sp.rotation.x = Math.sin(a) * 0.18;
@@ -839,25 +1052,43 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
   group.add(grottoMesh);
 
   const gCurve = new THREE.CatmullRomCurve3(gSpec.shellPoints.map(([x, z]) => new THREE.Vector3(x, 0, z)));
-  for (let i = 0; i < 7; i++) {
-    const u = 0.08 + (i / 6) * 0.84;
-    const pt = gCurve.getPoint(u);
-    const boost = Math.sin(u * Math.PI) * 5.8;
-    const sy = 58 + (i % 3) * 16;
-    addRock(pt.x + 2, gSpec.ceilingY + boost + sy * 0.28, pt.z, 36, sy, 38, i * 1.1);
+  // Organic sculpted mountain ridge seamlessly roofing the entire curving Grotto headland (tucked behind both portal façades!)
+  const grottoOverburden = new THREE.Mesh(
+    buildTunnelOverburdenRidge(
+      [gCurve.getPoint(0.06), ...gSpec.shellPoints.slice(1, -1).map(([x, z]) => new THREE.Vector3(x, 0, z)), gCurve.getPoint(0.94)].map((p) => [p.x, p.z]),
+      gSpec.halfWidth + 2.0,
+      gSpec.ceilingY + 1.5,
+      { segsU: 40, segsV: 24, heartBoost: 5.8, ridgeHeight: 54.0, skirtSpread: 52.0, seed: 57 }
+    ),
+    facadeMat
+  );
+  grottoOverburden.receiveShadow = true;
+  group.add(grottoOverburden);
+  // Outer cliff framing shoulders strictly clear of both Grotto portals & curving interior waterway!
+  for (let i = 5; i < CAVE_FLANK_ROCKS.length; i++) {
+    const cf = CAVE_FLANK_ROCKS[i];
+    addRock(cf.pos[0], cf.pos[1], cf.pos[2], cf.scale[0], cf.scale[1], cf.scale[2], cf.ry);
   }
-  addRock(104, -10, -122, 26, 82, 24, 0.9);
-  addRock(96, -10, -206, 26, 94, 26, 2.2);
-  addRock(120, -10, -326, 24, 82, 22, 1.5);
-  addRock(214, -10, -366, 28, 86, 26, 2.9);
 
-  // Rugged multi-boulder natural rock arches + hidden-root hanging vine drapes on BOTH portals!
+  // Rugged multi-boulder natural rock arches + watertight mountain headwall collars + hidden-root hanging vines on BOTH portals!
   const nTan = gCurve.getTangent(0);
   const nYaw = Math.atan2(-nTan.x, -nTan.z);
+  const grottoNorthFacade = new THREE.Mesh(
+    buildPortalHeadwallCollar(102, -162, nYaw, gSpec.halfWidth, gSpec.ceilingY, 11.9),
+    facadeMat
+  );
+  grottoNorthFacade.receiveShadow = true;
+  group.add(grottoNorthFacade);
   addNaturalRockArch(102, -162, nYaw, gSpec.halfWidth, gSpec.ceilingY, 11.2);
   addPortalVines(101, -162, nYaw, gSpec.halfWidth * 0.90, gSpec.ceilingY * 0.94, 16);
   const sTan = gCurve.getTangent(1);
   const sYaw = Math.atan2(sTan.x, sTan.z);
+  const grottoSouthFacade = new THREE.Mesh(
+    buildPortalHeadwallCollar(166, -346, sYaw, gSpec.halfWidth, gSpec.ceilingY, 16.4),
+    facadeMat
+  );
+  grottoSouthFacade.receiveShadow = true;
+  group.add(grottoSouthFacade);
   addNaturalRockArch(166, -346, sYaw, gSpec.halfWidth, gSpec.ceilingY, 15.8);
   addPortalVines(165, -347, sYaw, gSpec.halfWidth * 0.90, gSpec.ceilingY * 0.94, 16);
 
@@ -893,12 +1124,12 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
       pl1.position.y = -0.8; cg.add(pl1);
       const pl2 = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.1, 3.0), marbleMat);
       pl2.position.y = 2.2; cg.add(pl2);
-      // Tapered 12-sided fluted column shaft
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.24, colH, 12), marbleMat);
+      // Tapered 24-sided fluted column shaft
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.24, colH, 24), marbleMat);
       shaft.position.y = 2.6 + colH * 0.5; cg.add(shaft);
       // Molded capital torus + weathered abacus cap on intact columns
       if ((i + (s > 0 ? 1 : 0)) % 2 === 0) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.20, 6, 12), marbleMat);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.20, 12, 24), marbleMat);
         ring.rotation.x = Math.PI * 0.5; ring.position.y = 2.6 + colH; cg.add(ring);
         const cap = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 2.8), marbleMat);
         cap.position.y = 3.15 + colH; cg.add(cap);
@@ -915,9 +1146,9 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
     group.add(iCaps);
   }
 
-  // Instantiate solid closed archway granite boulders
+  // Instantiate solid closed archway granite boulders using matte triplanar mountain rock (zero plastic specular dots!)
   if (archBoulderMatrices.length > 0) {
-    const iArch = new THREE.InstancedMesh(archBoulderGeo, caveRockMat, archBoulderMatrices.length);
+    const iArch = new THREE.InstancedMesh(archBoulderGeo, facadeMat, archBoulderMatrices.length);
     for (let i = 0; i < archBoulderMatrices.length; i++) iArch.setMatrixAt(i, archBoulderMatrices[i]);
     iArch.castShadow = true;
     iArch.receiveShadow = true;
@@ -1101,11 +1332,16 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
     group.add(iVines);
   }
 
-  // Drifting glowing cave star-motes inside both caverns
-  const moteCount = 240;
+  // Drifting glowing cave star-motes inside both caverns + subtle diegetic portal shimmer fireflies outside each cliff mouth
+  const moteCount = 315;
   const mPos = new Float32Array(moteCount * 3);
   const mPhase = new Float32Array(moteCount);
   const mCol = new Float32Array(moteCount * 3);
+  const portalMouths = [
+    { x: -116, z: 461, rx: 14, rz: 18, gold: true },   // West Vault of Elendil portal
+    { x: 92, z: -159, rx: 14, rz: 16, gold: false },   // East Grotto of the Stars north arch
+    { x: 148, z: -360, rx: 16, rz: 18, gold: false },  // East Grotto of the Stars south exit
+  ];
   for (let i = 0; i < moteCount; i++) {
     if (i < 130) {
       const a = rand() * Math.PI * 2;
@@ -1117,7 +1353,7 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
       mCol[i * 3] = isGold ? 1.0 : 0.44;
       mCol[i * 3 + 1] = isGold ? 0.88 : 0.94;
       mCol[i * 3 + 2] = isGold ? 0.48 : 1.0;
-    } else {
+    } else if (i < 240) {
       const u = 0.08 + rand() * 0.84;
       const pt = gCurve.getPoint(u);
       const off = (rand() * 2 - 1) * (gSpec.halfWidth - 3.5);
@@ -1129,6 +1365,16 @@ export function createSecretCaves(scene, textures, cragTemplate, vineMesh = null
       mCol[i * 3] = isAqua ? 0.42 : 0.58;
       mCol[i * 3 + 1] = isAqua ? 0.94 : 0.84;
       mCol[i * 3 + 2] = 1.0;
+    } else {
+      // Subtle inviting mithril/amber shimmer motes drifting gently at the three cliff cave portals
+      const pm = portalMouths[(i - 240) % portalMouths.length];
+      mPos[i * 3] = pm.x + (rand() * 2 - 1) * pm.rx;
+      mPos[i * 3 + 1] = 2.5 + rand() * 16.0;
+      mPos[i * 3 + 2] = pm.z + (rand() * 2 - 1) * pm.rz;
+      const isGold = pm.gold && i % 3 === 0;
+      mCol[i * 3] = isGold ? 1.0 : 0.48;
+      mCol[i * 3 + 1] = isGold ? 0.84 : 0.96;
+      mCol[i * 3 + 2] = isGold ? 0.44 : 1.0;
     }
     mPhase[i] = rand() * Math.PI * 2;
   }

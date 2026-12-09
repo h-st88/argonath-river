@@ -643,15 +643,15 @@ function buildPhotorealWaterfall(spec, textures, lipRockMat, vineMesh, sheetMats
     group.add(m);
   };
   for (const s of [-1, 1]) {
-    // Rugged flanking ravine cheeks extending back into the mountain cliff
-    addBoulder(s * (W * 0.58), topY + 0.2, prof.zLip - 2.4, W * 0.36, W * 0.34, W * 0.48, 0.2, s * 0.7 + seed, s * 0.18);
-    addBoulder(s * (W * 0.66), topY + 1.8, prof.zLip - 9.8, W * 0.42, W * 0.40, W * 0.58, -0.15, s * 1.4 + seed, -s * 0.12);
-    addBoulder(s * (W * 0.52), topY - 4.8, prof.zLip - 1.2, W * 0.28, W * 0.38, W * 0.32, 0.32, s * 2.1 + seed, s * 0.24);
+    // Rugged flanking ravine cheeks tucked deeply back inside the mountain headwall (zero detached lip knob!)
+    addBoulder(s * (W * 0.56), topY - 1.2, prof.zLip - 6.8, W * 0.44, W * 0.42, W * 0.62, 0.2, s * 0.7 + seed, s * 0.18);
+    addBoulder(s * (W * 0.64), topY + 1.0, prof.zLip - 16.5, W * 0.56, W * 0.54, W * 0.76, -0.15, s * 1.4 + seed, -s * 0.12);
+    addBoulder(s * (W * 0.52), topY - 5.4, prof.zLip - 5.2, W * 0.36, W * 0.46, W * 0.48, 0.32, s * 2.1 + seed, s * 0.24);
   }
   // Low mossy granite stream-bed sill & two wet splitter rocks parting the upper cascade into braided chutes!
-  addBoulder(0.0, topY + 3.2, prof.zLip - 13.5, W * 0.72, W * 0.26, W * 0.42, 0.12, seed * 0.9, 0.08);
-  addBoulder(-W * 0.22, topY - 0.7, prof.zLip - 0.6, W * 0.13, W * 0.12, W * 0.18, 0.25, seed * 1.7, 0.15);
-  addBoulder(W * 0.24, topY - 0.9, prof.zLip - 0.4, W * 0.11, W * 0.11, W * 0.16, -0.18, seed * 2.3, -0.22);
+  addBoulder(0.0, topY + 2.4, prof.zLip - 18.0, W * 0.82, W * 0.38, W * 0.64, 0.12, seed * 0.9, 0.08);
+  addBoulder(-W * 0.22, topY - 1.1, prof.zLip - 2.6, W * 0.13, W * 0.12, W * 0.18, 0.25, seed * 1.7, 0.15);
+  addBoulder(W * 0.24, topY - 1.3, prof.zLip - 2.4, W * 0.11, W * 0.11, W * 0.16, -0.18, seed * 2.3, -0.22);
 
   // 3. Four overlapping braided continuous ONE-PIECE 3D liquid curtains fanning naturally downward!
   const mainMat = createLiquidCascadeMaterial(seed, { density: 1.06, speedMul: 1.0, widthSharp: 1.0 });
@@ -851,12 +851,12 @@ export function createPhysicsWaterfalls(scene, specs, textures, _cragTemplate, v
   const lipRockMat = new THREE.MeshStandardMaterial({
     map: rockMap,
     normalMap: rockNorm,
-    normalScale: new THREE.Vector2(2.4, 2.4),
-    roughness: 0.42, // damp wet mossy alpine spillway boulders!
-    metalness: 0.06,
+    normalScale: new THREE.Vector2(2.2, 2.2),
+    roughness: 0.84, // matte weathered ash-slate spillway granite matching statues & gorge cliffs!
+    metalness: 0.02,
     vertexColors: true,
-    color: new THREE.Color('#9ea8a4'),
-    envMapIntensity: 0.58,
+    color: new THREE.Color('#9aa4ae'),
+    envMapIntensity: 0.62,
   });
 
   for (let i = 0; i < specs.length; i++) {

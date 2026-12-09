@@ -81,23 +81,23 @@ function buildRuinedQuay(textures, pavilionLights) {
 
   for (let i = 0; i < 8; i++) {
     for (const s of [-3.1, 3.1]) {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 8.2, 7), woodMat);
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 8.2, 18), woodMat);
       p.position.set(i * 4.6 - 1.2, -0.9, s);
       g.add(p);
     }
   }
   for (const s of [-5.0, 5.0]) {
     const h = s < 0 ? 18.0 : 12.2;
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, h, 8), stoneMat);
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, h, 22), stoneMat);
     c.position.set(-4.0, h * 0.5, s);
     g.add(c);
   }
 
-  const lPost = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 7.2, 6), woodMat);
+  const lPost = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 7.2, 16), woodMat);
   lPost.position.set(28.5, 4.8, 2.8);
   g.add(lPost);
 
-  const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 1), new THREE.MeshBasicMaterial({ color: '#ffdf92' }));
+  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.65, 2), new THREE.MeshBasicMaterial({ color: '#ffdf92' }));
   orb.position.set(28.5, 8.4, 2.8);
   g.add(orb);
 
@@ -121,7 +121,7 @@ function buildRuinedQuay(textures, pavilionLights) {
 export async function createEnvironment(scene, renderer, textures) {
   const rand = seededRandom(42771);
   const loader = createGLTFLoader();
-  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const reflectionCullList = [];
 
   // Load sculpted Blender fjord massifs, Watch-Shrine & 6 alpha-cutout macro botanical species (trees, grass, vines, ferns, shrubs!)
@@ -137,7 +137,120 @@ export async function createEnvironment(scene, renderer, textures) {
     loadGLB(loader, './models/cliff_vine.glb'),
   ]);
 
+/**
+ * Inject TRUE World-Space Triplanar Rock Mapping + Dual-Scale Macro Anti-Tiling + Whiteout
+ * World-Space Triplanar Normal Mapping onto any MeshStandardMaterial (supports InstancedMesh!).
+ * Guarantees 100% consistent rock grain across all 3.6 km of gorge cliffs, buttress massifs,
+ * and Tol Brandir — ZERO vertical texture stretching, ZERO wavy contour rings, ZERO seams!
+ */
+function applyTriplanarRockShader(mat, tileMeters = 52.0) {
+  if (!mat) return;
+  for (const tex of [mat.map, mat.normalMap, mat.roughnessMap]) {
+    if (tex) {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.needsUpdate = true;
+    }
+  }
+  const invScale = (1.0 / tileMeters).toFixed(6);
+  mat.customProgramCacheKey = () => `triplanar-rock-${tileMeters}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTriWorldPos;
+varying vec3 vTriWorldNormal;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vec4 triPos4 = vec4( transformed, 1.0 );
+vec3 triN3 = objectNormal;
+#ifdef USE_INSTANCING
+  mat3 triIm = mat3( instanceMatrix );
+  triPos4 = instanceMatrix * triPos4;
+  triN3 /= vec3( dot( triIm[ 0 ], triIm[ 0 ] ), dot( triIm[ 1 ], triIm[ 1 ] ), dot( triIm[ 2 ], triIm[ 2 ] ) );
+  triN3 = triIm * triN3;
+#endif
+mat3 triMm = mat3( modelMatrix );
+triN3 /= vec3( dot( triMm[ 0 ], triMm[ 0 ] ), dot( triMm[ 1 ], triMm[ 1 ] ), dot( triMm[ 2 ], triMm[ 2 ] ) );
+vTriWorldPos = ( modelMatrix * triPos4 ).xyz;
+vTriWorldNormal = normalize( triMm * triN3 );`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTriWorldPos;
+varying vec3 vTriWorldNormal;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec3 triWn = normalize( vTriWorldNormal );
+  vec3 triW = pow( abs( triWn ), vec3( 4.0 ) );
+  triW /= max( 0.0001, triW.x + triW.y + triW.z );
+  float triSc = ${invScale};
+  vec2 triUvX = vTriWorldPos.zy * triSc;
+  vec2 triUvY = vTriWorldPos.xz * triSc;
+  vec2 triUvZ = vTriWorldPos.xy * triSc;
+  vec4 triDiff = texture2D( map, triUvX ) * triW.x
+               + texture2D( map, triUvY ) * triW.y
+               + texture2D( map, triUvZ ) * triW.z;
+  vec4 triMacro = texture2D( map, triUvX * 0.23 + vec2( 0.37, 0.19 ) ) * triW.x
+                + texture2D( map, triUvY * 0.23 + vec2( 0.11, 0.61 ) ) * triW.y
+                + texture2D( map, triUvZ * 0.23 + vec2( 0.53, 0.29 ) ) * triW.z;
+  vec3 triBase = triDiff.rgb * mix( vec3( 1.0 ), vec3( 0.64 + triMacro.rgb * 0.74 ), 0.46 );
+  // Harmonize warm cliff rock directly to the cool weathered ash-slate granite of the Argonath statues!
+  float triLuma = dot( triBase, vec3( 0.299, 0.587, 0.114 ) );
+  vec3 statueSlate = vec3( triLuma * 0.93, triLuma * 0.97, triLuma * 1.02 );
+  vec4 sampledDiffuseColor = vec4( mix( triBase, statueSlate, 0.82 ), 1.0 );
+  diffuseColor *= sampledDiffuseColor;
+#endif`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor = roughness;
+#ifdef USE_ROUGHNESSMAP
+  vec3 triWnR = normalize( vTriWorldNormal );
+  vec3 triWR = pow( abs( triWnR ), vec3( 4.0 ) );
+  triWR /= max( 0.0001, triWR.x + triWR.y + triWR.z );
+  float triScR = ${invScale};
+  float triR = texture2D( roughnessMap, vTriWorldPos.zy * triScR ).g * triWR.x
+             + texture2D( roughnessMap, vTriWorldPos.xz * triScR ).g * triWR.y
+             + texture2D( roughnessMap, vTriWorldPos.xy * triScR ).g * triWR.z;
+  roughnessFactor *= triR;
+#endif`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#if defined( USE_NORMALMAP_TANGENTSPACE )
+  vec3 triWnN = normalize( vTriWorldNormal );
+  vec3 triWN = pow( abs( triWnN ), vec3( 4.0 ) );
+  triWN /= max( 0.0001, triWN.x + triWN.y + triWN.z );
+  float triScN = ${invScale};
+  vec3 tnX = texture2D( normalMap, vTriWorldPos.zy * triScN ).xyz * 2.0 - 1.0;
+  vec3 tnY = texture2D( normalMap, vTriWorldPos.xz * triScN ).xyz * 2.0 - 1.0;
+  vec3 tnZ = texture2D( normalMap, vTriWorldPos.xy * triScN ).xyz * 2.0 - 1.0;
+  tnX.xy *= normalScale;
+  tnY.xy *= normalScale;
+  tnZ.xy *= normalScale;
+  vec3 triSgn = vec3( triWnN.x >= 0.0 ? 1.0 : -1.0, triWnN.y >= 0.0 ? 1.0 : -1.0, triWnN.z >= 0.0 ? 1.0 : -1.0 );
+  vec3 nX = vec3( tnX.z * triSgn.x, tnX.y + triWnN.y, tnX.x + triWnN.z );
+  vec3 nY = vec3( tnY.x + triWnN.x, tnY.z * triSgn.y, tnY.y + triWnN.z );
+  vec3 nZ = vec3( tnZ.x + triWnN.x, tnZ.y + triWnN.y, tnZ.z * triSgn.z );
+  vec3 triWorldN = normalize( nX * triWN.x + nY * triWN.y + nZ * triWN.z );
+  normal = normalize( ( viewMatrix * vec4( triWorldN, 0.0 ) ).xyz );
+#endif`
+      );
+  };
+  mat.needsUpdate = true;
+}
+
   for (const g of [cragGltf, tolGltf, pavGltf]) {
+    const isGeologyMassif = g === cragGltf || g === tolGltf;
     g.scene.traverse((o) => {
       if (!o.isMesh) return;
       o.receiveShadow = true;
@@ -145,40 +258,57 @@ export async function createEnvironment(scene, renderer, textures) {
       for (const m of mats) {
         if (m?.map) m.map.anisotropy = maxAniso;
         if (m?.normalMap) m.normalMap.anisotropy = maxAniso;
-        if (m) m.envMapIntensity = 0.68;
+        if (m) m.envMapIntensity = isGeologyMassif ? 0.62 : 0.68;
+        if (isGeologyMassif && m) {
+          m.color = new THREE.Color('#c2c8ce');
+          m.roughness = 0.91;
+          m.normalScale = new THREE.Vector2(2.0, 2.0);
+          applyTriplanarRockShader(m, 52.0);
+        }
       }
     });
   }
 
-  // --- 1. Massive Continuous 3.6km Fiordland Gorge Terrain (Poly Haven marble_cliff_05 scanned rock) ---
+  // --- 1. Massive Continuous 3.6km Fiordland Gorge Terrain (Poly Haven marble_cliff_05 Triplanar Rock) ---
   const cliffSrc = textures.phCliff || textures.cliff;
   const cliffMap = cliffSrc.map.clone();
   const cliffNorm = cliffSrc.normalMap.clone();
   const cliffRough = cliffSrc.roughnessMap.clone();
   for (const t of [cliffMap, cliffNorm, cliffRough]) {
-    t.repeat.set(52, 70);
+    t.repeat.set(1, 1);
+    t.anisotropy = maxAniso;
     t.needsUpdate = true;
   }
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: cliffMap,
     normalMap: cliffNorm,
-    normalScale: new THREE.Vector2(2.15, 2.15),
+    normalScale: new THREE.Vector2(2.0, 2.0),
     roughnessMap: cliffRough,
-    roughness: 0.93,
+    roughness: 0.91,
     metalness: 0.02,
     vertexColors: true,
-    color: new THREE.Color('#d2ccc2'),
-    envMapIntensity: 0.60,
+    color: new THREE.Color('#c2c8ce'),
+    envMapIntensity: 0.68,
   });
+  applyTriplanarRockShader(terrainMat, 52.0);
 
-  const tGeo = new THREE.PlaneGeometry(2600, 3600, 160, 210);
+  // High-resolution 320x380 gorge & lake heightfield with balanced X concentration across both inner cliffs & wide horizon!
+  const segX = 320;
+  const segZ = 380;
+  const tGeo = new THREE.PlaneGeometry(2600, 3600, segX, segZ);
   tGeo.rotateX(-Math.PI / 2);
   tGeo.translate(0, 0, -180);
 
   const pos = tGeo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    pos.setY(i, getTerrainHeight(pos.getX(i), pos.getZ(i)));
+    const rawX = pos.getX(i);
+    const nx = rawX / 1300;
+    const ax = Math.abs(nx);
+    const wx = Math.sign(nx) * (0.52 * ax + 0.48 * Math.pow(ax, 1.65)) * 1300;
+    const wz = pos.getZ(i);
+    pos.setX(i, wx);
+    pos.setY(i, getTerrainHeight(wx, wz));
   }
   tGeo.computeVertexNormals();
 
@@ -189,42 +319,36 @@ export async function createEnvironment(scene, renderer, textures) {
     const y = pos.getY(i);
     const z = pos.getZ(i);
     const ny = norm.getY(i);
-    const nVar = fbm2D(x * 0.0085 + 1.5, z * 0.0085 - 2.1, 3);
+    const nVar = fbm2D(x * 0.0075 + 1.5, z * 0.0075 - 2.1, 3);
+    const nMineral = fbm2D(x * 0.0032 - 3.4, z * 0.0032 + 4.1, 3);
 
-    let r = 0.60 + nVar * 0.24;
-    let g = 0.60 + nVar * 0.22;
-    let b = 0.61 + nVar * 0.18;
+    // Unified cool weathered Gondorian ash-slate granite matching the carved Argonath statues seamlessly!
+    let r = 0.56 + nVar * 0.20 + (nMineral - 0.5) * 0.05;
+    let g = 0.59 + nVar * 0.20 + (nMineral - 0.5) * 0.04;
+    let b = 0.62 + nVar * 0.20 - (nMineral - 0.5) * 0.02;
 
-    // Warm sunlit ochre-quartz crags catching dawn light along the East cliff flanking Isildur
-    if (x > 72 && y > 10 && y < 320) {
-      const warm = smoothstep(72, 220, x) * smoothstep(0.18, 0.72, nVar) * (1.0 - smoothstep(0.54, 0.84, ny));
-      r = THREE.MathUtils.lerp(r, 1.08, warm * 0.62);
-      g = THREE.MathUtils.lerp(g, 0.88, warm * 0.56);
-      b = THREE.MathUtils.lerp(b, 0.62, warm * 0.44);
-    }
-
-    // Lush Fiordland deep velvet moss, heather & fern-green terraces across stepped rock shelves & northern approach
-    const flatMask = smoothstep(0.30, 0.76, ny) * smoothstep(2.0, 14.0, y) * (1.0 - smoothstep(225, 330, y));
+    // Subtle cool alpine moss & lichen on flatter stepped shelves (ny > 0.45) keeping rock stone dominant!
+    const flatMask = smoothstep(0.45, 0.80, ny) * smoothstep(2.0, 14.0, y) * (1.0 - smoothstep(230, 325, y));
     if (flatMask > 0.01) {
-      const m = flatMask * (0.62 + nVar * 0.38);
-      r = THREE.MathUtils.lerp(r, 0.24 + nVar * 0.14, m * 0.88);
-      g = THREE.MathUtils.lerp(g, 0.41 + nVar * 0.15, m * 0.88);
-      b = THREE.MathUtils.lerp(b, 0.18 + nVar * 0.08, m * 0.88);
+      const m = flatMask * (0.55 + nVar * 0.35);
+      r = THREE.MathUtils.lerp(r, 0.25 + nVar * 0.10, m * 0.72);
+      g = THREE.MathUtils.lerp(g, 0.37 + nVar * 0.11, m * 0.72);
+      b = THREE.MathUtils.lerp(b, 0.24 + nVar * 0.07, m * 0.72);
     }
 
     // Dark wet basalt splash zone along river waterline
-    if (y < 13.0) {
-      const wet = 1.0 - smoothstep(-3.0, 13.0, y);
-      r *= THREE.MathUtils.lerp(1.0, 0.34, wet);
-      g *= THREE.MathUtils.lerp(1.0, 0.40, wet);
+    if (y < 12.0) {
+      const wet = 1.0 - smoothstep(-3.0, 12.0, y);
+      r *= THREE.MathUtils.lerp(1.0, 0.36, wet);
+      g *= THREE.MathUtils.lerp(1.0, 0.41, wet);
       b *= THREE.MathUtils.lerp(1.0, 0.44, wet);
     }
 
-    if (y > 280) {
-      const high = smoothstep(280, 420, y);
-      r = THREE.MathUtils.lerp(r, 0.84, high * 0.48);
-      g = THREE.MathUtils.lerp(g, 0.86, high * 0.48);
-      b = THREE.MathUtils.lerp(b, 0.90, high * 0.48);
+    if (y > 270) {
+      const high = smoothstep(270, 380, y);
+      r = THREE.MathUtils.lerp(r, 0.82, high * 0.42);
+      g = THREE.MathUtils.lerp(g, 0.84, high * 0.42);
+      b = THREE.MathUtils.lerp(b, 0.88, high * 0.42);
     }
 
     tCol[i * 3] = r;
@@ -310,7 +434,10 @@ export async function createEnvironment(scene, renderer, textures) {
   reflectionCullList.push(...waterfalls.reflectionHide);
 
   // --- 4C. Two Explorable Secret Easter-Egg Caves (The Vault of Elendil & Grotto of the Stars!) ---
-  const caves = createSecretCaves(scene, textures, cragTemplate, cliffVineMesh);
+  const portalFacadeMat = terrainMat.clone();
+  portalFacadeMat.side = THREE.DoubleSide;
+  applyTriplanarRockShader(portalFacadeMat, 52.0);
+  const caves = createSecretCaves(scene, textures, cragTemplate, cliffVineMesh, portalFacadeMat);
 
   // --- 5. Natural Ecological Multi-Species Cliffside Groves (Trees + Wild Tussock Grass + Hanging Vines + Ferns + Shrubs) ---
   const isNearWaterfall = (x, z, pad = 34) => {
@@ -350,11 +477,11 @@ export async function createEnvironment(scene, renderer, textures) {
   const fernCoords = [];
   const cliffVineCoords = [];
 
-  // Spawn an entire organic multi-species ecological grove around a verified cliff bench/terrace seed
-  // so trees NEVER look like weird lone isolated spikes sticking out of bare rock!
+  // Spawn an entire organic multi-species ecological grove strictly on real mossy benches & valley slopes
+  // (NEVER hovering sideways out of sheer vertical rock walls!)
   const seedEcologicalGrove = (gx, gz, maxTrees = 4) => {
     const gInfo = terrainSlope(gx, gz, 6.5);
-    if (gInfo.y < 2.2 || gInfo.y > 230 || gInfo.slope > 1.48) return false;
+    if (gInfo.y < 2.2 || gInfo.y > 228 || gInfo.slope > 1.08) return false;
     const treeCount = 2 + Math.floor(rand() * (maxTrees - 1));
     let placed = 0;
 
@@ -366,15 +493,15 @@ export async function createEnvironment(scene, renderer, textures) {
       if (isBlockedZone(tx, tz, 34)) continue;
       if (Math.abs(tz) < 105 && Math.abs(tx) < 178) continue;
       const ti = terrainSlope(tx, tz, 6.0);
-      if (ti.y < 2.0 || ti.y > 238 || ti.slope > 1.52) continue;
+      if (ti.y < 2.0 || ti.y > 234 || ti.slope > 1.12) continue;
 
-      const isCedar = ti.slope > 0.96 || rand() < 0.36;
+      const isCedar = ti.slope > 0.78 || rand() < 0.36;
       const sizeBoost = (tz < -250 || tz > 440) ? 1.16 : 0.95;
       const sc = (0.78 + rand() * 1.15) * sizeBoost * (t === 0 ? 1.18 : 0.88);
       if (isCedar) {
-        cedarCoords.push({ x: tx, y: ti.y - 2.6, z: tz, scale: sc, yaw: rand() * Math.PI * 2, shade: 0.72 + rand() * 0.38 });
+        cedarCoords.push({ x: tx, y: ti.y - 3.2, z: tz, scale: sc, yaw: rand() * Math.PI * 2, shade: 0.72 + rand() * 0.38 });
       } else {
-        pineCoords.push({ x: tx, y: ti.y - 2.2, z: tz, scale: sc, yaw: rand() * Math.PI * 2, shade: 0.68 + rand() * 0.42, tint: rand() });
+        pineCoords.push({ x: tx, y: ti.y - 2.8, z: tz, scale: sc, yaw: rand() * Math.PI * 2, shade: 0.68 + rand() * 0.42, tint: rand() });
       }
       placed++;
 
@@ -835,7 +962,7 @@ export async function createEnvironment(scene, renderer, textures) {
     roughness: 0.88,
     color: new THREE.Color('#5a4f42'),
   });
-  const logGeo = new THREE.CylinderGeometry(0.16, 0.24, 5.2, 7);
+  const logGeo = new THREE.CylinderGeometry(0.16, 0.24, 5.2, 16);
   logGeo.rotateZ(Math.PI * 0.5);
   const logItems = [];
   for (let i = 0; i < 22; i++) {
@@ -980,7 +1107,7 @@ export async function createEnvironment(scene, renderer, textures) {
 
   // --- 8. 240 Floating Golden Elven Sky Lanterns (Starlight mode showcase!) ---
   const lanternCount = 240;
-  const lBodyGeo = new THREE.CylinderGeometry(0.95, 0.72, 2.1, 6);
+  const lBodyGeo = new THREE.CylinderGeometry(0.95, 0.72, 2.1, 16);
   const lBodyMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color('#ffdc88'),
     transparent: true,

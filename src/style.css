@@ -149,8 +149,16 @@ body {
   text-shadow: 0 2px 16px rgba(5, 11, 16, 0.8);
 }
 
-.primary-cta {
+.cta-row {
   margin-top: 0.45rem;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+}
+
+.primary-cta {
   appearance: none;
   border: 1px solid rgba(242, 213, 153, 0.55);
   background: rgba(12, 22, 30, 0.58);
@@ -173,39 +181,33 @@ body {
   transform: translateY(-1px);
 }
 
-/* Whisper-quiet single-line editorial controls legend beneath Set sail */
-.intro-controls {
-  margin-top: 0.7rem;
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem 0.72rem;
-  padding: 0.42rem 1.15rem;
+.secondary-cta {
+  appearance: none;
+  border: 1px solid rgba(244, 239, 230, 0.28);
+  background: rgba(9, 18, 24, 0.42);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: var(--text-body);
+  padding: 0.78rem 1.65rem;
   border-radius: 999px;
-  border: 1px solid rgba(244, 239, 230, 0.14);
-  background: rgba(8, 16, 22, 0.34);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  font-size: 0.875rem;
-  line-height: 1.45;
-  letter-spacing: 0.01em;
-  color: rgba(244, 239, 230, 0.84);
-  text-shadow: 0 1px 10px rgba(5, 11, 16, 0.82);
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out), color 180ms var(--ease-out), transform 180ms var(--ease-out);
 }
 
-.intro-controls strong {
-  font-weight: 600;
-  color: var(--accent-gold);
-  margin-right: 0.24rem;
-}
-
-.intro-controls .dot {
-  color: rgba(244, 239, 230, 0.36);
+.secondary-cta:hover {
+  background: rgba(244, 239, 230, 0.16);
+  border-color: rgba(242, 213, 153, 0.65);
+  color: var(--accent-gold-hover);
+  transform: translateY(-1px);
 }
 
 .primary-cta:focus-visible,
+.secondary-cta:focus-visible,
 .util-btn:focus-visible,
+.controls-close-btn:focus-visible,
 .wordmark:focus-visible,
 .reveal-hud-btn:focus-visible,
 .segmented input:focus-visible + label {
@@ -326,6 +328,193 @@ body {
   border-color: rgba(230, 194, 122, 0.72);
   background: rgba(230, 194, 122, 0.22);
   color: var(--ink-primary);
+}
+
+/* In-experience Controls popover */
+.controls-panel {
+  position: absolute;
+  top: max(4.15rem, calc(env(safe-area-inset-top) + 3.15rem));
+  right: max(1.5rem, env(safe-area-inset-right));
+  width: min(24rem, calc(100vw - 1.5rem));
+  padding: 0.9rem 1.05rem 1rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(244, 239, 230, 0.22);
+  background: rgba(9, 18, 24, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px);
+  transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out), visibility 220ms var(--ease-out);
+  z-index: 22;
+}
+
+.controls-panel.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.controls-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.65rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid rgba(244, 239, 230, 0.12);
+}
+
+.controls-panel-header h3 {
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-primary);
+}
+
+.controls-close-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.35rem;
+}
+
+.controls-close-btn:hover {
+  color: var(--ink-primary);
+  background: rgba(244, 239, 230, 0.1);
+}
+
+.controls-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.42rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
+.controls-grid strong {
+  color: var(--accent-gold);
+  font-weight: 600;
+  margin-right: 0.45rem;
+}
+
+/* Subtle cinematic landmark discovery banner */
+.zone-banner {
+  position: absolute;
+  top: max(4.85rem, calc(env(safe-area-inset-top) + 3.8rem));
+  left: 50%;
+  transform: translate(-50%, -8px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.28rem;
+  padding: 0.62rem 1.45rem 0.68rem;
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(8, 16, 22, 0.62) 0%, rgba(8, 16, 22, 0.0) 88%);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 550ms var(--ease-out), transform 550ms var(--ease-out), visibility 550ms var(--ease-out);
+}
+
+.zone-banner.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.zone-banner-rule {
+  width: 3.4rem;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-gold), transparent);
+}
+
+.zone-banner h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(1.1rem, 2.2vw, 1.55rem);
+  letter-spacing: 0.06em;
+  color: var(--ink-primary);
+  text-shadow: 0 3px 18px rgba(4, 10, 14, 0.9);
+}
+
+.zone-banner p {
+  font-size: 0.8125rem;
+  letter-spacing: 0.04em;
+  color: var(--accent-gold);
+  text-shadow: 0 2px 12px rgba(4, 10, 14, 0.92);
+}
+
+/* Guided Cinematic Tour caption ribbon */
+.tour-caption {
+  position: absolute;
+  left: 50%;
+  bottom: max(4.9rem, calc(env(safe-area-inset-bottom) + 3.9rem));
+  transform: translate(-50%, 10px);
+  width: min(32rem, calc(100vw - 2rem));
+  padding: 0.6rem 1.05rem 0.68rem;
+  border-radius: 0.95rem;
+  border: 1px solid rgba(230, 194, 122, 0.34);
+  background: rgba(9, 18, 24, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 380ms var(--ease-out), transform 380ms var(--ease-out), visibility 380ms var(--ease-out);
+}
+
+.tour-caption.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.tour-caption-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.42rem;
+}
+
+.tour-act-label {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--ink-primary);
+}
+
+.tour-caption-hint {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.tour-progress-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(244, 239, 230, 0.14);
+  overflow: hidden;
+}
+
+.tour-progress-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(230, 194, 122, 0.75), var(--accent-gold-hover));
+  transition: width 120ms linear;
 }
 
 /* Bottom connected segmented selectors */
@@ -481,32 +670,54 @@ body {
   #title-overlay {
     padding: 1rem 1rem clamp(15.2rem, 33dvh, 19.0rem);
   }
-  .intro-controls {
-    border-radius: 1rem;
-    padding: 0.44rem 0.9rem;
-    gap: 0.28rem 0.75rem;
-    max-width: 18.5rem;
-    font-size: 0.8125rem;
-  }
-  .intro-controls .dot {
-    display: none;
-  }
   .hud-top-left {
-    top: max(0.85rem, env(safe-area-inset-top));
-    left: 0.9rem;
+    top: max(0.75rem, env(safe-area-inset-top));
+    left: 0.75rem;
+    padding: 0.30rem 0.58rem 0.34rem;
+  }
+  .wordmark {
+    font-size: 0.92rem;
+  }
+  .zone-readout {
+    font-size: 0.70rem;
+    max-width: 8.2rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .hud-top-right {
-    top: max(0.85rem, env(safe-area-inset-top));
-    right: 0.9rem;
-    gap: 0.35rem;
+    top: max(0.75rem, env(safe-area-inset-top));
+    right: 0.75rem;
+    gap: 0.20rem;
   }
   .util-btn {
-    padding: 0 0.7rem;
-    height: 2.15rem;
+    width: 1.92rem;
+    height: 1.92rem;
+    padding: 0;
+    justify-content: center;
   }
+  .util-btn.icon-only {
+    width: 1.92rem;
+  }
+  #tour-label,
   #call-label,
   #cruise-label,
-  #audio-label {
+  #audio-label,
+  #controls-label {
+    display: none;
+  }
+  .controls-panel {
+    top: max(3.65rem, calc(env(safe-area-inset-top) + 2.9rem));
+    right: 0.75rem;
+  }
+  .zone-banner {
+    top: max(4.8rem, calc(env(safe-area-inset-top) + 4.0rem));
+    width: calc(100vw - 1.5rem);
+  }
+  .tour-caption {
+    bottom: max(7.2rem, calc(env(safe-area-inset-bottom) + 6.4rem));
+  }
+  .tour-caption-hint {
     display: none;
   }
   .hud-bottom {

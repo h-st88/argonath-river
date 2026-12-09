@@ -20,15 +20,15 @@ function buildBrazier(textures, flameMaterials, brazierLights) {
     metalness: 0.78,
   });
 
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.95, 7.2, 8), ironMat);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.95, 7.2, 22), ironMat);
   post.position.set(0, -1.6, 0);
   group.add(post);
 
-  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 1.5, 2.8, 8), ironMat);
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 1.5, 2.8, 24), ironMat);
   bowl.position.set(0, 2.2, 0);
   group.add(bowl);
 
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(3.25, 0.28, 6, 12), ironMat);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(3.25, 0.28, 12, 28), ironMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.set(0, 3.6, 0);
   group.add(rim);
@@ -104,7 +104,7 @@ function buildBrazier(textures, flameMaterials, brazierLights) {
  */
 export async function createArgonathStatues(scene, renderer, textures) {
   const loader = createGLTFLoader();
-  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
   const [anGltf, isGltf] = await Promise.all([
     loadGLB(loader, './models/anarion.glb'),
@@ -144,20 +144,22 @@ export async function createArgonathStatues(scene, renderer, textures) {
         }
 
         if (m.name && (m.name.includes('FaceRelief') || m.name.includes('HandRelief'))) {
-          m.color.setRGB(0.82, 0.84, 0.85);
-          m.normalScale = new THREE.Vector2(2.35, 2.35);
-          m.roughness = 0.86;
+          m.color.setRGB(0.84, 0.86, 0.88);
+          m.normalScale = new THREE.Vector2(2.65, 2.65);
+          m.roughness = 0.85;
           m.envMapIntensity = 0.80;
         } else if (m.name && (m.name.includes('Drapery') || m.name.includes('Stone'))) {
-          // Lift ash-grey micro-granite factor so robes, wrists, hands & faces share ONE seamless stone value!
-          m.color.setRGB(1.18, 1.20, 1.21);
-          m.normalScale = new THREE.Vector2(2.35, 2.35);
-          m.roughness = 0.88;
+          // Lift ash-grey micro-granite factor so robes, armor, wrists, hands & faces share ONE seamless stone value!
+          m.color.setRGB(1.16, 1.18, 1.20);
+          m.normalScale = new THREE.Vector2(2.55, 2.55);
+          m.roughness = 0.87;
           m.envMapIntensity = 0.84;
         } else if (m.name && m.name.includes('Cliff')) {
-          m.normalScale = new THREE.Vector2(2.2, 2.2);
-          m.roughness = 0.93;
-          m.envMapIntensity = 0.62;
+          // Match statue base rock crags seamlessly into the cool ash-slate granite of the Kings & gorge cliffs!
+          m.color.setRGB(0.88, 0.94, 1.00);
+          m.normalScale = new THREE.Vector2(2.35, 2.35);
+          m.roughness = 0.91;
+          m.envMapIntensity = 0.68;
         }
       }
     });

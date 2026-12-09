@@ -94,7 +94,7 @@ export const ATMOSPHERE_PRESETS = {
     waterWaveAmp: 0.11,
     mistColor: new THREE.Color('#3c6294'),
     mistOpacity: 0.18,
-    godRayOpacity: 0.0,
+    godRayOpacity: 0.17,
     sunFlareOpacity: 0.0,
     starOpacity: 1.0,
     lanternOpacity: 1.0,
@@ -458,7 +458,7 @@ export function createSkyAndLighting(scene, renderer, textures) {
   waterBounceLight.position.set(0, 34, 48);
   scene.add(waterBounceLight);
 
-  // Colossal volumetric diagonal dawn God-Ray light shafts breaking straight past Anarion's shoulder
+  // Colossal volumetric diagonal God-Ray light shafts streaming past Anarion's shoulder & between the Kings' raised palms
   const godRayGroup = new THREE.Group();
   const rayMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -472,13 +472,21 @@ export function createSkyAndLighting(scene, renderer, textures) {
       uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
+      attribute float aSeed;
       varying vec2 vUv;
       varying float vEdge;
+      varying float vCamDist;
+      varying float vSeed;
+      varying vec3 vWorldPos;
       void main() {
         vUv = uv;
+        vSeed = aSeed;
         vec3 n = normalize(normalMatrix * normal);
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vec4 mv = viewMatrix * wp;
         vEdge = abs(dot(n, normalize(-mv.xyz)));
+        vCamDist = length(mv.xyz);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -488,26 +496,43 @@ export function createSkyAndLighting(scene, renderer, textures) {
       uniform float uTime;
       varying vec2 vUv;
       varying float vEdge;
+      varying float vCamDist;
+      varying float vSeed;
+      varying vec3 vWorldPos;
       void main() {
-        float across = pow(max(sin(vUv.x * 3.14159265), 0.0), 2.1);
-        float along = smoothstep(0.0, 0.14, vUv.y) * (1.0 - smoothstep(0.24, 1.0, vUv.y));
-        float bands = 0.62 + 0.38 * sin(vUv.x * 16.0 + uTime * 0.22) * cos(vUv.y * 5.0 - uTime * 0.10);
-        float alpha = across * along * bands * smoothstep(0.05, 0.45, vEdge) * uOpacity;
-        gl_FragColor = vec4(uColor, alpha);
+        float across = pow(max(sin(vUv.x * 3.14159265), 0.0), 2.35);
+        // Pour brightly from high between the crowns and dissipate softly into the canyon river mist
+        float along = smoothstep(0.0, 0.24, vUv.y) * smoothstep(1.0, 0.22, vUv.y);
+        // Organic non-repeating multi-frequency caustic sub-shafts + drifting atmospheric mist motes
+        float s1 = sin(vUv.x * 11.3 + vSeed * 4.1 + uTime * 0.14);
+        float s2 = sin(vUv.x * 23.7 - vSeed * 2.7 - uTime * 0.19);
+        float drift = 0.72 + 0.28 * sin(vWorldPos.y * 0.022 - uTime * 0.28 + vSeed * 6.0);
+        float bands = (0.58 + 0.26 * s1 + 0.16 * s2) * drift;
+        float nearFade = smoothstep(18.0, 78.0, vCamDist);
+        float alpha = across * along * bands * smoothstep(0.08, 0.52, vEdge) * nearFade * uOpacity;
+        vec3 col = uColor * (0.92 + 0.28 * smoothstep(0.35, 0.92, vUv.y));
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
 
   const rayConfigs = [
-    { pos: [-152, 168, 12], rot: [0.05, 0.14, -0.84], w: 128, h: 590 },
-    { pos: [-108, 142, 46], rot: [-0.04, 0.22, -0.98], w: 102, h: 530 },
-    { pos: [-186, 190, -34], rot: [0.08, 0.08, -0.68], w: 148, h: 630 },
-    { pos: [-74, 112, 82], rot: [0.0, 0.26, -1.10], w: 92, h: 480 },
-    { pos: [-160, 226, -62], rot: [0.04, -0.04, -0.52], w: 124, h: 560 },
+    // West cliff notch shafts streaming past Anarion's shoulder
+    { pos: [-152, 178, 12], rot: [0.05, 0.14, -0.84], w: 128, h: 590, seed: 0.7 },
+    { pos: [-108, 154, 46], rot: [-0.04, 0.22, -0.96], w: 106, h: 530, seed: 1.9 },
+    { pos: [-186, 198, -34], rot: [0.08, 0.08, -0.68], w: 148, h: 630, seed: 3.1 },
+    { pos: [-74, 126, 82], rot: [0.0, 0.26, -1.06], w: 96, h: 480, seed: 4.3 },
+    { pos: [-160, 232, -62], rot: [0.04, -0.04, -0.52], w: 124, h: 560, seed: 5.5 },
+    // Monumental central-chasm shafts pouring diagonally between Anarion & Isildur's raised palms
+    { pos: [-38, 224, 18], rot: [0.03, 0.10, -0.64], w: 112, h: 540, seed: 6.8 },
+    { pos: [2, 246, -8], rot: [0.02, -0.08, -0.56], w: 120, h: 560, seed: 8.2 },
+    { pos: [42, 212, 34], rot: [-0.03, 0.18, -0.62], w: 98, h: 500, seed: 9.7 },
   ];
   for (const cfg of rayConfigs) {
     const geo = new THREE.PlaneGeometry(cfg.w, cfg.h, 1, 1);
-    geo.translate(0, -cfg.h * 0.38, 0);
+    geo.translate(0, -cfg.h * 0.36, 0);
+    const seedAttr = new Float32Array(geo.attributes.position.count).fill(cfg.seed);
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seedAttr, 1));
     const mesh = new THREE.Mesh(geo, rayMat);
     mesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
     mesh.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);

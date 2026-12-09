@@ -16,9 +16,17 @@ import { createFlyableEagle } from './eagle.js';
 import { createRiverAudio } from './audio.js';
 import { getZoneName, getCaveTunnelInfo, RIVER_BOUNDS, clamp, resolveCameraCollision } from './river.js';
 
-const BOAT_HINT = 'WASD row · Shift speed · Drag look · F horn · E eagle · Space drift · H hide';
-const EAGLE_HINT = 'WASD soar · Shift boost · Drag steer · Space climb · C dive · F cry · V first-person · E exit';
-const OVERLOOK_HINT = 'WASD walk inside shrine · Shift jog · Drag look · F horn · E eagle · H hide';
+const BOAT_HINT = 'WASD row · Shift speed · Drag look · F horn · E eagle · T tour · Space drift · H hide';
+const EAGLE_HINT = 'WASD soar · Shift boost · Drag steer · Space climb · C dive · F cry · V first-person · T tour · E exit';
+const OVERLOOK_HINT = 'WASD walk inside shrine · Shift jog · Drag look · F horn · E eagle · T tour · H hide';
+
+const LANDMARK_SUBTITLES = {
+  'The Gate of Kings': 'Anárion & Isildur · Pillars of the Argonath',
+  'The Vault of Elendil': 'Secret West Cavern · Shrine of the Star-Crown',
+  'Grotto of the Stars': 'Secret East Sea-Cave · Passage to Nen Hithoel',
+  'Watch-Shrine Overlook': 'Eastern Cliff Pavilion · 112m Above the Anduin',
+  'Lake Nen Hithoel': 'Southern Waters · Tol Brandir Ahead',
+};
 
 // 35mm cinema split-tone color grade, subtle contrast lift, radial lens vignette & organic micro-grain
 const CinemaGradeShader = {
@@ -75,8 +83,9 @@ async function boot() {
   const boatYawParam = params.has('byaw') ? Number(params.get('byaw')) : null;
   const owxParam = params.has('owx') ? Number(params.get('owx')) : null;
   const owzParam = params.has('owz') ? Number(params.get('owz')) : null;
+  const startTourParam = params.get('tour') === '1';
   const startEntered =
-    params.get('entered') === '1' || params.get('hud') === '0' || params.has('cam') || params.has('mode') || params.has('z') || params.has('x');
+    startTourParam || params.get('entered') === '1' || params.get('hud') === '0' || params.has('cam') || params.has('mode') || params.has('z') || params.has('x');
   const startHudHidden = params.get('hud') === '0';
   const pitchParam = params.has('pitch') ? Number(params.get('pitch')) : null;
   const yawParam = params.has('yaw') ? Number(params.get('yaw')) : null;
@@ -86,9 +95,12 @@ async function boot() {
   const loaderEl = document.getElementById('loader');
   const titleOverlay = document.getElementById('title-overlay');
   const enterBtn = document.getElementById('enter-btn');
+  const tourIntroBtn = document.getElementById('tour-intro-btn');
   const hudEl = document.getElementById('hud');
   const wordmarkBtn = document.getElementById('wordmark-btn');
   const zoneReadout = document.getElementById('zone-readout');
+  const tourBtn = document.getElementById('tour-btn');
+  const tourLabel = document.getElementById('tour-label');
   const callBtn = document.getElementById('call-btn');
   const callLabel = document.getElementById('call-label');
   const callIcon = document.getElementById('call-icon');
@@ -97,15 +109,25 @@ async function boot() {
   const audioBtn = document.getElementById('audio-btn');
   const audioLabel = document.getElementById('audio-label');
   const audioIcon = document.getElementById('audio-icon');
+  const controlsBtn = document.getElementById('controls-btn');
+  const controlsPanel = document.getElementById('controls-panel');
+  const controlsCloseBtn = document.getElementById('controls-close-btn');
   const hideHudBtn = document.getElementById('hide-hud-btn');
   const revealHudBtn = document.getElementById('reveal-hud-btn');
   const controlsHint = document.getElementById('controls-hint');
+  const zoneBanner = document.getElementById('zone-banner');
+  const zoneBannerTitle = document.getElementById('zone-banner-title');
+  const zoneBannerSub = document.getElementById('zone-banner-sub');
+  const tourCaption = document.getElementById('tour-caption');
+  const tourActLabel = document.getElementById('tour-act-label');
+  const tourProgressFill = document.getElementById('tour-progress-fill');
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: false, // EffectComposer renders to offscreen RT; avoiding unused canvas MSAA saves Metal blit bandwidth!
     powerPreference: 'high-performance',
   });
+  renderer.info.autoReset = false;
   const maxDpr = Math.min(window.devicePixelRatio || 1, 1.5);
   let currentDpr = params.has('dpr') ? clamp(Number(params.get('dpr')), 0.75, 2) : maxDpr;
   renderer.setPixelRatio(currentDpr);
@@ -126,12 +148,22 @@ async function boot() {
   const sky = createSkyAndLighting(scene, renderer, textures);
   const water = createRiverWater(scene);
 
-  const [statues, env, boats, eagle] = await Promise.all([
+  // Stream Landroval in the background unless starting directly in Eagle or Tour mode (faster first-frame Bow render!)
+  let eagle = null;
+  const eaglePromise = createFlyableEagle(scene, renderer).then((loaded) => {
+    eagle = loaded;
+    return loaded;
+  });
+
+  const coreLoads = [
     createArgonathStatues(scene, renderer, textures),
     createEnvironment(scene, renderer, textures),
     createBoats(scene, renderer, textures),
-    createFlyableEagle(scene, renderer),
-  ]);
+  ];
+  if (initialCam === 'eagle' || startTourParam) {
+    coreLoads.push(eaglePromise);
+  }
+  const [statues, env, boats] = await Promise.all(coreLoads);
   const audio = createRiverAudio();
 
   sky.setMode(initialMode, true);
@@ -166,8 +198,8 @@ async function boot() {
   let cameraMode = initialCam;
   let lastNonEagleMode = initialCam === 'eagle' ? 'bow' : initialCam;
   let manualFovOffset = 0;
-  let hornShakeTimer = 0;
   let callRingTimeout = null;
+  let controlsOpen = false;
 
   const overlookWalk = {
     lx: Number.isFinite(owxParam) ? owxParam : 1.6,
@@ -227,7 +259,7 @@ async function boot() {
   }
 
   function syncCruiseUI() {
-    if (cameraMode === 'eagle') {
+    if (cameraMode === 'eagle' && eagle) {
       const active = eagle.state.autoSoar;
       cruiseBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
       cruiseLabel.textContent = active ? 'Auto soar' : 'Manual flight';
@@ -255,13 +287,24 @@ async function boot() {
       : `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.5c4.5 0 8.5-2.5 11.5-7l2.5 4.5c-4.5 2.5-8.8 4-14 4v-1.5z"/><path d="M15.8 5.2a3.2 3.2 0 0 1 1.4 3.6"/></svg>`;
   }
 
+  function setControlsOpen(open) {
+    controlsOpen = Boolean(open);
+    if (controlsPanel) {
+      controlsPanel.classList.toggle('is-open', controlsOpen);
+      controlsPanel.setAttribute('aria-hidden', controlsOpen ? 'false' : 'true');
+    }
+    if (controlsBtn) {
+      controlsBtn.setAttribute('aria-pressed', controlsOpen ? 'true' : 'false');
+      controlsBtn.setAttribute('aria-expanded', controlsOpen ? 'true' : 'false');
+    }
+  }
+
   function triggerCallAction() {
-    if (cameraMode === 'eagle') {
+    if (cameraMode === 'eagle' && eagle) {
       audio.playEagleScream();
       eagle.triggerScream();
     } else {
       audio.playHornOfGondor();
-      hornShakeTimer = 2.6;
     }
     if (env.flareBirds) env.flareBirds();
     if (callBtn) {
@@ -272,6 +315,203 @@ async function boot() {
       callRingTimeout = setTimeout(() => {
         callBtn.classList.remove('is-ringing');
       }, 1700);
+    }
+  }
+
+  let zoneBannerTimeout = null;
+  let lastBannerZone = '';
+  function showZoneBanner(zone) {
+    if (!zoneBanner || !hasEntered || hudHidden || tour.active) return;
+    const sub = LANDMARK_SUBTITLES[zone];
+    if (!sub || zone === lastBannerZone) return;
+    lastBannerZone = zone;
+    zoneBannerTitle.textContent = zone;
+    zoneBannerSub.textContent = sub;
+    zoneBanner.classList.add('is-visible');
+    zoneBanner.setAttribute('aria-hidden', 'false');
+    if (zoneBannerTimeout) clearTimeout(zoneBannerTimeout);
+    zoneBannerTimeout = setTimeout(() => {
+      zoneBanner.classList.remove('is-visible');
+      zoneBanner.setAttribute('aria-hidden', 'true');
+    }, 3400);
+  }
+
+  function hideZoneBanner() {
+    if (!zoneBanner) return;
+    zoneBanner.classList.remove('is-visible');
+    zoneBanner.setAttribute('aria-hidden', 'true');
+    if (zoneBannerTimeout) clearTimeout(zoneBannerTimeout);
+  }
+
+  // Guided 44-second 4-act Cinematic Tour showcasing Bow ranger IK, Landroval flight, Vault of Elendil & Starlight Overlook
+  const TOUR_DURATION = 44.0;
+  const tour = {
+    active: false,
+    time: 0,
+    act: 0,
+    hornFired: false,
+    cryFired: false,
+    starlightFired: false,
+    eagleLookDelta: { yaw: 0, pitch: 0 },
+    eagleInput: { forward: false, backward: false, left: false, right: false, sprint: false, climb: false, descend: false },
+    boatInput: { forward: false, backward: false, left: false, right: false, sprint: false, climb: false, descend: false },
+  };
+
+  function syncTourUI() {
+    if (tourBtn) {
+      tourBtn.setAttribute('aria-pressed', tour.active ? 'true' : 'false');
+      if (tourLabel) tourLabel.textContent = tour.active ? 'Stop tour' : 'Tour';
+    }
+    if (tourCaption) {
+      const show = tour.active && !hudHidden;
+      tourCaption.classList.toggle('is-visible', show);
+      tourCaption.setAttribute('aria-hidden', show ? 'false' : 'true');
+    }
+  }
+
+  function stopTour() {
+    if (!tour.active) return;
+    tour.active = false;
+    syncTourUI();
+    syncCruiseUI();
+  }
+
+  function enterTourAct(actIdx) {
+    tour.act = actIdx;
+    if (actIdx === 1) {
+      setAtmosphereMode('dawn');
+      sky.setMode('dawn', true);
+      boats.resetToStart(490, 0, 0);
+      boats.state.autoCruise = true;
+      setCameraMode('bow', true);
+      look.yaw = 0; look.targetYaw = 0;
+      look.pitch = 0.08; look.targetPitch = 0.08;
+      if (tourActLabel) tourActLabel.textContent = 'I · Dawn Approach & Skinned Ranger';
+    } else if (actIdx === 2) {
+      setCameraMode('eagle', true, { x: 0, y: 212, z: 540, yaw: 0 });
+      if (eagle) {
+        eagle.state.autoSoar = false;
+        eagle.state.speed = 54;
+        eagle.state.pitch = 0.0;
+        eagle.state.roll = 0;
+      }
+      camInitialized = false;
+      if (tourActLabel) tourActLabel.textContent = 'II · Landroval Between the Kings';
+    } else if (actIdx === 3) {
+      boats.resetToStart(460, -124, Math.PI * 0.5);
+      boats.state.autoCruise = false;
+      boats.state.vx = -7.5;
+      boats.state.vz = 0;
+      boats.state.speed = 7.5;
+      setCameraMode('bow', true);
+      look.yaw = 0; look.targetYaw = 0;
+      look.pitch = 0.12; look.targetPitch = 0.12;
+      camInitialized = false;
+      if (tourActLabel) tourActLabel.textContent = 'III · Secret Cavern — Vault of Elendil';
+    } else if (actIdx === 4) {
+      overlookWalk.lx = -2.2;
+      overlookWalk.lz = -2.6;
+      overlookWalk.vx = 0;
+      overlookWalk.vz = 0;
+      setCameraMode('overlook', true);
+      look.yaw = -0.22; look.targetYaw = -0.22;
+      look.pitch = 0.06; look.targetPitch = 0.06;
+      camInitialized = false;
+      if (tourActLabel) tourActLabel.textContent = 'IV · Watch-Shrine Overlook & Starlight';
+    }
+    syncCruiseUI();
+  }
+
+  async function startTour(startMusic = true) {
+    await eaglePromise;
+    enterRiver(startMusic);
+    hideZoneBanner();
+    tour.active = true;
+    tour.time = 0;
+    tour.act = 0;
+    tour.hornFired = false;
+    tour.cryFired = false;
+    tour.starlightFired = false;
+    enterTourAct(1);
+    syncTourUI();
+  }
+
+  function updateTour(dt) {
+    if (!tour.active) return;
+    tour.time += dt;
+    const t = tour.time;
+    if (tourProgressFill) {
+      tourProgressFill.style.width = `${clamp((t / TOUR_DURATION) * 100, 0, 100).toFixed(1)}%`;
+    }
+    if (t >= TOUR_DURATION) {
+      stopTour();
+      return;
+    }
+
+    tour.eagleLookDelta.yaw = 0;
+    tour.eagleLookDelta.pitch = 0;
+    tour.eagleInput.forward = false;
+    tour.eagleInput.sprint = false;
+    tour.boatInput.forward = false;
+
+    if (t < 11.0) {
+      if (tour.act !== 1) enterTourAct(1);
+      // 0..3.0s approach -> 3.0..6.8s arc smoothly over pointed Lothlorien hood & IK oars -> 6.8..11.0s gaze skyward & blow Horn!
+      if (t < 3.0) {
+        look.targetPitch = 0.08;
+        look.targetYaw = Math.sin(t * 0.45) * 0.05;
+      } else if (t < 6.8) {
+        const u = clamp((t - 3.0) / 1.4, 0, 1);
+        const ease = u * u * (3 - 2 * u);
+        look.targetPitch = THREE.MathUtils.lerp(0.08, -1.18, ease);
+        look.targetYaw = Math.sin((t - 3.0) * 0.7) * 0.06;
+      } else {
+        const u = clamp((t - 6.8) / 1.6, 0, 1);
+        const ease = u * u * (3 - 2 * u);
+        look.targetPitch = THREE.MathUtils.lerp(-1.18, 0.24, ease);
+        look.targetYaw = 0;
+        if (t >= 7.7 && !tour.hornFired) {
+          tour.hornFired = true;
+          triggerCallAction();
+        }
+      }
+    } else if (t < 22.0) {
+      if (tour.act !== 2) enterTourAct(2);
+      if (eagle) {
+        const u = (t - 11.0) / 11.0;
+        eagle.state.autoSoar = false;
+        // Center-chasm S-curve strictly within x in [-12, +12] gliding directly between Anarion & Isildur's faces & raised palms!
+        tour.eagleInput.forward = true;
+        tour.eagleInput.sprint = u > 0.34 && u < 0.72;
+        const targetX = Math.sin(u * Math.PI * 1.4) * 12.0;
+        const targetY = 210.0 + Math.sin(u * Math.PI) * 16.0;
+        const desiredYaw = clamp(Math.atan2(-(targetX - eagle.state.x), 85.0), -0.32, 0.32);
+        const desiredPitch = clamp(Math.atan2(targetY - eagle.state.y, 90.0), -0.18, 0.18);
+        tour.eagleLookDelta.yaw = (desiredYaw - eagle.state.yaw) * Math.min(1, dt * 3.2);
+        tour.eagleLookDelta.pitch = (desiredPitch - eagle.state.pitch) * Math.min(1, dt * 3.0);
+        if (t >= 14.4 && !tour.cryFired) {
+          tour.cryFired = true;
+          triggerCallAction();
+        }
+      }
+    } else if (t < 32.0) {
+      if (tour.act !== 3) enterTourAct(3);
+      const u = clamp((t - 22.0) / 10.0, 0, 1);
+      // Physically row west into The Vault of Elendil lagoon so IK gloves, oars & splashes stay alive!
+      tour.boatInput.forward = boats.state.x > -236;
+      boats.state.yaw = THREE.MathUtils.lerp(boats.state.yaw, Math.PI * 0.5, 1 - Math.exp(-dt * 3.0));
+      boats.state.vz = THREE.MathUtils.lerp(boats.state.vz, (455 - boats.state.z) * 0.45, 1 - Math.exp(-dt * 2.4));
+      look.targetYaw = Math.sin(u * Math.PI * 1.6) * 0.28;
+      look.targetPitch = 0.12 + Math.sin(u * Math.PI) * 0.14;
+    } else {
+      if (tour.act !== 4) enterTourAct(4);
+      const u = clamp((t - 32.0) / 12.0, 0, 1);
+      if (t >= 32.5 && !tour.starlightFired) {
+        tour.starlightFired = true;
+        setAtmosphereMode('starlight');
+      }
+      look.targetYaw = THREE.MathUtils.lerp(-0.22, 0.20, u * u * (3 - 2 * u));
+      look.targetPitch = THREE.MathUtils.lerp(0.06, 0.26, u);
     }
   }
 
@@ -295,6 +535,10 @@ async function boot() {
 
   function setCameraMode(mode, resetLook = true, eagleSpawn = null) {
     if (mode === 'overhead') mode = 'chase';
+    if (mode === 'eagle' && !eagle) {
+      eaglePromise.then(() => setCameraMode('eagle', resetLook, eagleSpawn));
+      return;
+    }
     const prevMode = cameraMode;
     cameraMode = mode;
     if (mode !== 'eagle') lastNonEagleMode = mode;
@@ -311,7 +555,7 @@ async function boot() {
         }
       );
       camera.up.set(0, 1, 0);
-    } else if (mode !== 'eagle' && prevMode === 'eagle') {
+    } else if (mode !== 'eagle' && prevMode === 'eagle' && eagle) {
       eagle.exit();
       camera.up.set(0, 1, 0);
     }
@@ -355,9 +599,17 @@ async function boot() {
   }
 
   enterBtn.addEventListener('click', () => enterRiver(true));
+  if (tourIntroBtn) tourIntroBtn.addEventListener('click', () => startTour(true));
+  if (tourBtn) {
+    tourBtn.addEventListener('click', () => {
+      if (tour.active) stopTour();
+      else startTour(true);
+    });
+  }
 
   wordmarkBtn.addEventListener('click', () => {
-    if (cameraMode === 'eagle') {
+    stopTour();
+    if (cameraMode === 'eagle' && eagle) {
       eagle.enter({ x: -24, y: 235, z: 430, yaw: -0.06 });
     } else if (cameraMode === 'overlook') {
       overlookWalk.lx = 1.6;
@@ -378,7 +630,8 @@ async function boot() {
   if (callBtn) callBtn.addEventListener('click', () => triggerCallAction());
 
   cruiseBtn.addEventListener('click', () => {
-    if (cameraMode === 'eagle') {
+    stopTour();
+    if (cameraMode === 'eagle' && eagle) {
       eagle.state.autoSoar = !eagle.state.autoSoar;
     } else {
       boats.state.autoCruise = !boats.state.autoCruise;
@@ -387,35 +640,53 @@ async function boot() {
   });
 
   audioBtn.addEventListener('click', () => syncAudioUI(audio.toggle()));
-  hideHudBtn.addEventListener('click', () => { hudHidden = true; syncHudVisibility(); });
-  revealHudBtn.addEventListener('click', () => { hudHidden = false; syncHudVisibility(); });
+  if (controlsBtn) controlsBtn.addEventListener('click', () => setControlsOpen(!controlsOpen));
+  if (controlsCloseBtn) controlsCloseBtn.addEventListener('click', () => setControlsOpen(false));
+  hideHudBtn.addEventListener('click', () => { hudHidden = true; setControlsOpen(false); syncHudVisibility(); syncTourUI(); hideZoneBanner(); });
+  revealHudBtn.addEventListener('click', () => { hudHidden = false; syncHudVisibility(); syncTourUI(); });
 
   document.querySelectorAll('input[name="atmosphere"]').forEach((el) => {
     el.addEventListener('change', (e) => { if (e.target.checked) setAtmosphereMode(e.target.value); });
   });
   document.querySelectorAll('input[name="camera"]').forEach((el) => {
-    el.addEventListener('change', (e) => { if (e.target.checked) setCameraMode(e.target.value); });
+    el.addEventListener('change', (e) => { if (e.target.checked) { stopTour(); setCameraMode(e.target.value); } });
   });
 
   window.addEventListener('keydown', (e) => {
     if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName) && e.target.type !== 'radio') return;
     const code = e.code;
-    if (code === 'KeyW' || code === 'ArrowUp') { input.forward = true; enterRiver(true); controlsHint.classList.add('is-quiet'); }
-    else if (code === 'KeyS' || code === 'ArrowDown') { input.backward = true; enterRiver(true); controlsHint.classList.add('is-quiet'); }
-    else if (code === 'KeyA' || code === 'ArrowLeft') { input.left = true; enterRiver(true); controlsHint.classList.add('is-quiet'); }
-    else if (code === 'KeyD' || code === 'ArrowRight') { input.right = true; enterRiver(true); controlsHint.classList.add('is-quiet'); }
+    if (code === 'Escape' && controlsOpen) {
+      setControlsOpen(false);
+      return;
+    }
+    if ((e.key === '?' || code === 'Slash') && hasEntered) {
+      setControlsOpen(!controlsOpen);
+      return;
+    }
+    if (code === 'KeyT') {
+      if (e.repeat) return;
+      if (tour.active) stopTour();
+      else startTour(true);
+      return;
+    }
+    if (code === 'KeyW' || code === 'ArrowUp') { stopTour(); input.forward = true; enterRiver(true); controlsHint.classList.add('is-quiet'); }
+    else if (code === 'KeyS' || code === 'ArrowDown') { stopTour(); input.backward = true; enterRiver(true); controlsHint.classList.add('is-quiet'); }
+    else if (code === 'KeyA' || code === 'ArrowLeft') { stopTour(); input.left = true; enterRiver(true); controlsHint.classList.add('is-quiet'); }
+    else if (code === 'KeyD' || code === 'ArrowRight') { stopTour(); input.right = true; enterRiver(true); controlsHint.classList.add('is-quiet'); }
     else if (code === 'ShiftLeft' || code === 'ShiftRight') input.sprint = true;
     else if (code === 'KeyE') {
       if (e.repeat) return;
+      stopTour();
       enterRiver(true);
       setCameraMode(cameraMode === 'eagle' ? lastNonEagleMode : 'eagle');
     } else if (code === 'KeyF') {
       if (e.repeat) return;
       enterRiver(true);
       triggerCallAction();
-    } else if ((code === 'KeyC' || code === 'ControlLeft') && cameraMode === 'eagle') { input.descend = true; controlsHint.classList.add('is-quiet'); }
+    } else if ((code === 'KeyC' || code === 'ControlLeft') && cameraMode === 'eagle') { stopTour(); input.descend = true; controlsHint.classList.add('is-quiet'); }
     else if (code === 'Space') {
       e.preventDefault();
+      stopTour();
       if (!hasEntered) {
         enterRiver(true);
       } else if (cameraMode === 'eagle') {
@@ -426,19 +697,20 @@ async function boot() {
         syncCruiseUI();
       }
     } else if (code === 'Enter' && !hasEntered) enterRiver(true);
-    else if (code === 'KeyH' && hasEntered) { hudHidden = !hudHidden; syncHudVisibility(); }
+    else if (code === 'KeyH' && hasEntered) { hudHidden = !hudHidden; if (hudHidden) setControlsOpen(false); syncHudVisibility(); syncTourUI(); if (hudHidden) hideZoneBanner(); }
     else if (code === 'KeyM') syncAudioUI(audio.toggle());
-    else if (code === 'KeyV' && cameraMode === 'eagle') {
+    else if (code === 'KeyV' && cameraMode === 'eagle' && eagle) {
       eagle.state.firstPerson = !eagle.state.firstPerson;
-    } else if (code === 'Digit1') setCameraMode('bow');
-    else if (code === 'Digit2') setCameraMode('chase');
-    else if (code === 'Digit3') setCameraMode('overlook');
-    else if (code === 'Digit4') { enterRiver(true); setCameraMode('eagle'); }
+    } else if (code === 'Digit1') { stopTour(); setCameraMode('bow'); }
+    else if (code === 'Digit2') { stopTour(); setCameraMode('chase'); }
+    else if (code === 'Digit3') { stopTour(); setCameraMode('overlook'); }
+    else if (code === 'Digit4') { stopTour(); enterRiver(true); setCameraMode('eagle'); }
     else if (code === 'KeyQ') {
       const order = ['dawn', 'glacial', 'starlight'];
       setAtmosphereMode(order[(order.indexOf(sky.state.targetMode) + 1) % order.length]);
     } else if (code === 'KeyR') {
-      if (cameraMode === 'eagle') {
+      stopTour();
+      if (cameraMode === 'eagle' && eagle) {
         eagle.enter({ x: -24, y: 235, z: 430, yaw: -0.06 });
         syncCruiseUI();
       } else if (cameraMode === 'overlook') {
@@ -466,6 +738,7 @@ async function boot() {
   });
 
   canvas.addEventListener('pointerdown', (e) => {
+    if (controlsOpen) setControlsOpen(false);
     look.dragging = true;
     look.lastX = e.clientX;
     look.lastY = e.clientY;
@@ -475,6 +748,7 @@ async function boot() {
     if (!look.dragging) return;
     const dx = e.clientX - look.lastX;
     const dy = e.clientY - look.lastY;
+    if (tour.active && Math.hypot(dx, dy) > 4) stopTour();
     look.lastX = e.clientX;
     look.lastY = e.clientY;
     if (cameraMode === 'eagle') {
@@ -696,18 +970,12 @@ async function boot() {
       smoothCamPos.lerp(desiredPos, ck);
       smoothCamLook.lerp(desiredLook, ck);
       if (cameraMode !== 'overlook') {
-        resolveCameraCollision(smoothCamPos, 2.4);
+        resolveCameraCollision(smoothCamPos, cameraMode === 'eagle' ? 3.2 : 2.4);
       }
       smoothRoll = THREE.MathUtils.lerp(smoothRoll, targetRoll, 1 - Math.exp(-dt * 5.0));
     }
 
     camera.position.copy(smoothCamPos);
-    if (hornShakeTimer > 0 && !reducedMotion) {
-      const envShake = Math.sin(Math.min(1, hornShakeTimer / 2.6) * Math.PI);
-      const amp = envShake * (cameraMode === 'bow' ? 0.018 : 0.032);
-      camera.position.x += Math.sin(elapsed * 43.0) * amp;
-      camera.position.y += Math.cos(elapsed * 57.0) * amp * 0.85;
-    }
     upVec.set(0, 1, 0);
     camera.up.copy(upVec);
     camera.lookAt(smoothCamLook);
@@ -747,14 +1015,11 @@ async function boot() {
     accumMs: 0,
     slowStreak: 0,
     fastStreak: 0,
+    calls: 0,
+    triangles: 0,
+    reflCalls: 0,
+    reflTris: 0,
   };
-  let perfBadge = null;
-  if (params.get('perf') === '1') {
-    perfBadge = document.createElement('div');
-    perfBadge.id = 'perf-badge';
-    perfBadge.style.cssText = 'position:fixed;left:14px;bottom:72px;z-index:99;padding:6px 10px;border-radius:8px;background:rgba(9,13,18,0.78);color:#e8dfc8;font:500 12px/1.35 ui-monospace,monospace;pointer-events:none;border:1px solid rgba(255,255,255,0.12);';
-    document.body.appendChild(perfBadge);
-  }
 
   window.__ARGONATH__ = {
     setMode: (m, instant = false) => {
@@ -764,7 +1029,7 @@ async function boot() {
     },
     setCamera: (c, instant = true) => {
       setCameraMode(c, true);
-      const ep = c === 'eagle' ? eagle.update(0, elapsed, input, { yaw: 0, pitch: 0 }) : null;
+      const ep = c === 'eagle' && eagle ? eagle.update(0, elapsed, input, { yaw: 0, pitch: 0 }, camera.position, sky.state.weights) : null;
       if (instant) updateCamera(0.016, elapsed, ep, true);
     },
     setBoatZ: (z) => {
@@ -772,28 +1037,40 @@ async function boot() {
       updateCamera(0.016, elapsed, null, true);
     },
     triggerCall: triggerCallAction,
+    startTour: () => startTour(false),
+    stopTour,
+    setTourTime: async (sec) => {
+      await eaglePromise;
+      if (!tour.active) await startTour(false);
+      tour.time = clamp(Number(sec) || 0, 0, TOUR_DURATION - 0.1);
+      updateTour(0.016);
+    },
     getPerf: () => ({
       fps: Math.round(perf.fps),
       frameMs: Number(perf.frameMs.toFixed(1)),
       dpr: Number(currentDpr.toFixed(2)),
-      calls: renderer.info.render.calls,
-      triangles: renderer.info.render.triangles,
+      calls: perf.calls,
+      triangles: perf.triangles,
+      reflCalls: perf.reflCalls,
+      reflTriangles: perf.reflTris,
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
     }),
     getState: () => ({
       mode: sky.state.targetMode,
       cam: cameraMode,
-      x: cameraMode === 'eagle' ? eagle.state.x : cameraMode === 'overlook' ? env.pavilionPos.x + overlookWalk.lx : boats.state.x,
-      y: cameraMode === 'eagle' ? eagle.state.y : cameraMode === 'overlook' ? env.pavilionPos.y + 3.95 : boats.state.y,
-      z: cameraMode === 'eagle' ? eagle.state.z : cameraMode === 'overlook' ? env.pavilionPos.z + overlookWalk.lz : boats.state.z,
-      speed: cameraMode === 'eagle' ? eagle.state.speed : boats.state.speed,
-      autoCruise: cameraMode === 'eagle' ? eagle.state.autoSoar : boats.state.autoCruise,
+      tourActive: tour.active,
+      tourAct: tour.act,
+      x: cameraMode === 'eagle' && eagle ? eagle.state.x : cameraMode === 'overlook' ? env.pavilionPos.x + overlookWalk.lx : boats.state.x,
+      y: cameraMode === 'eagle' && eagle ? eagle.state.y : cameraMode === 'overlook' ? env.pavilionPos.y + 3.95 : boats.state.y,
+      z: cameraMode === 'eagle' && eagle ? eagle.state.z : cameraMode === 'overlook' ? env.pavilionPos.z + overlookWalk.lz : boats.state.z,
+      speed: cameraMode === 'eagle' && eagle ? eagle.state.speed : boats.state.speed,
+      autoCruise: cameraMode === 'eagle' && eagle ? eagle.state.autoSoar : boats.state.autoCruise,
       zone: cameraMode === 'overlook'
         ? 'Watch-Shrine Overlook'
         : getZoneName(
-            cameraMode === 'eagle' ? eagle.state.z : boats.state.z,
-            cameraMode === 'eagle' ? eagle.state.x : boats.state.x
+            cameraMode === 'eagle' && eagle ? eagle.state.z : boats.state.z,
+            cameraMode === 'eagle' && eagle ? eagle.state.x : boats.state.x
           ),
       music: audio.isEnabled(),
     }),
@@ -804,13 +1081,18 @@ async function boot() {
   syncHintUI();
   syncCallUI();
   syncAudioUI(false);
+  syncTourUI();
+
+  if (startTourParam) {
+    startTour(false);
+  }
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const isFrozen = params.get('freeze') === '1';
   let lastTime = performance.now();
   let elapsed = 0;
   let lastZone = '';
-  let lastAutoState = cameraMode === 'eagle' ? eagle.state.autoSoar : boats.state.autoCruise;
+  let lastAutoState = cameraMode === 'eagle' && eagle ? eagle.state.autoSoar : boats.state.autoCruise;
 
   const initCave = getCaveTunnelInfo(boats.state.x, boats.state.z);
   boats.update(0, 0, input, sky.state, water.getWaveHeight, {
@@ -819,8 +1101,8 @@ async function boot() {
     ignoreManual: cameraMode === 'eagle' || cameraMode === 'overlook',
     inCave: initCave.inDeepZone,
   });
-  const initEaglePose = cameraMode === 'eagle'
-    ? eagle.update(0, 0, input, { yaw: 0, pitch: 0 })
+  const initEaglePose = cameraMode === 'eagle' && eagle
+    ? eagle.update(0, 0, input, { yaw: 0, pitch: 0 }, camera.position, sky.state.weights)
     : null;
   updateCamera(0.016, 0, initEaglePose, true);
   sky.update(0, 0, camera.position);
@@ -882,39 +1164,38 @@ async function boot() {
             perf.fastStreak = 0;
           }
         }
-        if (perfBadge) {
-          const ri = renderer.info.render;
-          perfBadge.textContent = `${Math.round(perf.fps)} FPS · ${perf.frameMs.toFixed(1)} ms · DPR ${currentDpr.toFixed(2)} · ${ri.calls} calls · ${(ri.triangles / 1000).toFixed(0)}k tris`;
-        }
       }
     }
 
-    if (hornShakeTimer > 0) hornShakeTimer = Math.max(0, hornShakeTimer - dt);
+    if (tour.active) updateTour(dt);
 
-    const isEagle = cameraMode === 'eagle';
+    const isEagle = cameraMode === 'eagle' && Boolean(eagle);
     const isOverlook = cameraMode === 'overlook';
 
     const activeX = isEagle ? eagle.state.x : boats.state.x;
     const activeZ = isEagle ? eagle.state.z : boats.state.z;
     const boatCave = getCaveTunnelInfo(boats.state.x, boats.state.z);
 
-    const { oarDipTriggered } = boats.update(dt, elapsed, input, sky.state, water.getWaveHeight, {
+    const useTourBoat = tour.active && tour.act === 3;
+    const { oarDipTriggered } = boats.update(dt, elapsed, useTourBoat ? tour.boatInput : input, sky.state, water.getWaveHeight, {
       hideRower: cameraMode === 'bow',
       freezeForTitle: !hasEntered || isFrozen,
-      ignoreManual: isEagle || isOverlook,
+      ignoreManual: isEagle || isOverlook || (tour.active && !useTourBoat),
       inCave: boatCave.inDeepZone,
     });
     if (oarDipTriggered && !isEagle && !isOverlook) audio.playOarSplash(input.sprint ? 0.82 : 0.45);
 
     let eaglePose = null;
     if (isEagle) {
-      const lookDelta = { yaw: look.eagleDeltaYaw, pitch: look.eagleDeltaPitch };
+      const lookDelta = tour.active
+        ? tour.eagleLookDelta
+        : { yaw: look.eagleDeltaYaw, pitch: look.eagleDeltaPitch };
       look.eagleDeltaYaw = 0;
       look.eagleDeltaPitch = 0;
-      const eagleDt = (isFrozen || hasEagleCoords) && !input.forward && !input.backward && !input.left && !input.right && !input.climb && !input.descend && Math.abs(lookDelta.yaw) < 0.0001 && Math.abs(lookDelta.pitch) < 0.0001
+      const eagleDt = (isFrozen || hasEagleCoords) && !tour.active && !input.forward && !input.backward && !input.left && !input.right && !input.climb && !input.descend && Math.abs(lookDelta.yaw) < 0.0001 && Math.abs(lookDelta.pitch) < 0.0001
         ? 0.0
         : dt;
-      eaglePose = eagle.update(eagleDt, elapsed, input, lookDelta);
+      eaglePose = eagle.update(eagleDt, elapsed, tour.active ? tour.eagleInput : input, lookDelta, camera.position, sky.state.weights);
     }
 
     const curAuto = isEagle ? eagle.state.autoSoar : boats.state.autoCruise;
@@ -953,11 +1234,16 @@ async function boot() {
           isEagle ? (eagle.state.y < activeCave.ceilingY + 4 ? eagle.state.x : 0) : boats.state.x
         );
     if (zone !== lastZone) {
+      const prevZone = lastZone;
       lastZone = zone;
       zoneReadout.textContent = zone;
+      if (prevZone) showZoneBanner(zone);
     }
 
-    // Cull invisible micro-foliage, particles & outdoor caves during planar water reflection (~75% faster reflection pass!)
+    // Reset manual GPU counters once per frame so ?perf=1 & getPerf() capture true reflection + main pass totals!
+    renderer.info.reset();
+
+    // Cull invisible micro-foliage, god-rays, spray particles & outdoor caves during planar water reflection
     camera.getWorldDirection(_camDir);
     const skipReflection =
       (cameraMode === 'bow' && look.pitch < -0.92) ||
@@ -969,10 +1255,20 @@ async function boot() {
         hideInRefl.push(env.cavesGroup);
       }
       if (cameraMode === 'bow') hideInRefl.push(boats.playerSkiff.group);
+      if (boats.splashPoints && boats.splashPoints.visible) hideInRefl.push(boats.splashPoints);
       if (sky.sunFlare.visible) hideInRefl.push(sky.sunFlare);
       if (sky.innerHalo.visible) hideInRefl.push(sky.innerHalo);
+      if (sky.godRayGroup && sky.godRayGroup.visible) hideInRefl.push(sky.godRayGroup);
+      if (eagle) {
+        if (eagle.windMotes && eagle.windMotes.visible) hideInRefl.push(eagle.windMotes);
+        if (eagle.trails) {
+          for (const tr of eagle.trails) if (tr.visible) hideInRefl.push(tr);
+        }
+      }
       water.renderReflection(renderer, camera, hideInRefl, onReflStart, onReflEnd);
     }
+    perf.reflCalls = renderer.info.render.calls;
+    perf.reflTris = renderer.info.render.triangles;
 
     renderer.toneMappingExposure = sky.state.exposure;
     bloomPass.strength = sky.state.bloomStrength;
@@ -982,6 +1278,8 @@ async function boot() {
     gradePass.uniforms.uVignette.value = 0.26 + sky.state.weights.z * 0.12;
 
     composer.render();
+    perf.calls = renderer.info.render.calls;
+    perf.triangles = renderer.info.render.triangles;
   }
 
   requestAnimationFrame(animate);

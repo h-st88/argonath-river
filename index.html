@@ -47,20 +47,10 @@
         <p class="title-subtitle">
           Guide an elven skiff between the ancient Kings of Gondor down the River Anduin.
         </p>
-        <button id="enter-btn" type="button" class="primary-cta">Set sail</button>
-        <p class="intro-controls" aria-label="Controls">
-          <span><strong>WASD</strong> Move</span>
-          <span class="dot" aria-hidden="true">·</span>
-          <span><strong>Shift</strong> Speed</span>
-          <span class="dot" aria-hidden="true">·</span>
-          <span><strong>E</strong> Eagle</span>
-          <span class="dot" aria-hidden="true">·</span>
-          <span><strong>F</strong> Horn</span>
-          <span class="dot" aria-hidden="true">·</span>
-          <span><strong>Q</strong> Sky</span>
-          <span class="dot" aria-hidden="true">·</span>
-          <span><strong>M</strong> Music</span>
-        </p>
+        <div class="cta-row">
+          <button id="enter-btn" type="button" class="primary-cta">Set sail</button>
+          <button id="tour-intro-btn" type="button" class="secondary-cta" title="Launch a 44-second guided showcase (T)">Cinematic tour</button>
+        </div>
       </div>
     </section>
 
@@ -74,6 +64,16 @@
       </div>
 
       <div class="hud-top-right">
+        <button id="tour-btn" type="button" class="util-btn" aria-pressed="false" title="Cinematic showcase tour (T)">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="7.5" />
+              <path d="M8.4 7.2L13.2 10l-4.8 2.8V7.2z" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span id="tour-label">Tour</span>
+        </button>
+
         <button id="call-btn" type="button" class="util-btn" title="Sound the Horn of Gondor (F)">
           <span class="btn-icon" id="call-icon" aria-hidden="true">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -104,12 +104,60 @@
           <span id="audio-label">Music off</span>
         </button>
 
+        <button id="controls-btn" type="button" class="util-btn" aria-pressed="false" aria-expanded="false" aria-controls="controls-panel" title="Controls & shortcuts (?)">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="5" width="15" height="10" rx="2" />
+              <path d="M5.5 8.5h1M9.5 8.5h1M13.5 8.5h1M6.5 11.8h7" />
+            </svg>
+          </span>
+          <span id="controls-label">Controls</span>
+        </button>
+
         <button id="hide-hud-btn" type="button" class="util-btn icon-only" aria-label="Hide interface (H)" title="Hide interface (H)">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M2.5 10s3-5.5 7.5-5.5S17.5 10 17.5 10s-3 5.5-7.5 5.5S2.5 10 2.5 10z" />
             <circle cx="10" cy="10" r="2.2" />
           </svg>
         </button>
+      </div>
+
+      <!-- In-experience Controls popover (opened from the HUD Controls pill or ?) -->
+      <aside id="controls-panel" class="controls-panel" aria-label="Controls and shortcuts" aria-hidden="true">
+        <div class="controls-panel-header">
+          <h3>Controls</h3>
+          <button id="controls-close-btn" type="button" class="controls-close-btn" aria-label="Close controls">&times;</button>
+        </div>
+        <div class="controls-grid">
+          <span><strong>WASD / Arrows</strong> Row, soar, or walk shrine</span>
+          <span><strong>Shift</strong> Speed boost / dive surge</span>
+          <span><strong>Drag / Scroll</strong> Look around / zoom FOV</span>
+          <span><strong>E</strong> Toggle Landroval Eagle flight</span>
+          <span><strong>Space / C</strong> Auto-drift · Climb / dive (Eagle)</span>
+          <span><strong>F</strong> Horn of Gondor / Eagle cry</span>
+          <span><strong>Q</strong> Cycle Dawn · Glacial · Starlight</span>
+          <span><strong>T</strong> Toggle 44s Cinematic Tour</span>
+          <span><strong>1 – 4</strong> Bow · Chase · Overlook · Eagle</span>
+          <span><strong>V / M / H / R</strong> Eagle POV · Music · HUD · Reset</span>
+        </div>
+      </aside>
+
+      <!-- Subtle cinematic landmark discovery whisper -->
+      <div id="zone-banner" class="zone-banner" aria-live="polite" aria-hidden="true">
+        <span class="zone-banner-rule" aria-hidden="true"></span>
+        <h2 id="zone-banner-title">The Gate of Kings</h2>
+        <p id="zone-banner-sub">Anárion &amp; Isildur · Pillars of the Argonath</p>
+      </div>
+
+      <!-- Guided Cinematic Tour caption & progress ribbon -->
+      <div id="tour-caption" class="tour-caption" aria-live="polite" aria-hidden="true">
+        <div class="tour-caption-row">
+          <span id="tour-act-label" class="tour-act-label">I · Dawn Approach</span>
+          <span class="tour-caption-hint">Press T or move to take control</span>
+        </div>
+        <div class="tour-progress-track" aria-hidden="true">
+          <div id="tour-progress-fill" class="tour-progress-fill"></div>
+        </div>
       </div>
 
       <div class="hud-bottom">

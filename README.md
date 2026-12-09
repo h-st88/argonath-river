@@ -18,7 +18,9 @@ Interactive real-time 60 FPS 3D WebGL experience down the River Anduin past Aná
 | `C` | Descend / dive (eagle) |
 | `V` | Toggle first-person eagle view |
 | `Q` | Cycle atmosphere (`Dawn` / `Glacial` / `Starlight`) |
+| `T` | Toggle 44-second 4-act Cinematic Tour (`?tour=1`) |
 | `M` | Toggle Misty Mountains soundtrack & ambience |
+| `?` | Toggle in-experience Controls panel |
 | `H` | Hide / show interface |
 | `1`–`4` | Switch camera (`Bow`, `Chase`, `Overlook`, `Eagle`) |
 

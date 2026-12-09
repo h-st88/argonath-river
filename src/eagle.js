@@ -74,23 +74,82 @@ export async function createFlyableEagle(scene, renderer) {
     tailR: findNode(eagleModel, 'TailR'),
   };
 
-  // Subtle wingtip aerodynamic mist trails fading in smoothly during high-speed Shift surges & dives!
-  const trailLen = 18;
+  // True 3D camera-facing tapered wingtip condensation vortex ribbons (replaces 1px WebGL lines!)
+  const trailLen = 28;
+  const _tPrev = new THREE.Vector3();
+  const _tNext = new THREE.Vector3();
+  const _tCur = new THREE.Vector3();
+  const _tTan = new THREE.Vector3();
+  const _tView = new THREE.Vector3();
+  const _tSide = new THREE.Vector3();
+  const _fallbackCam = new THREE.Vector3();
+
   const makeWingTrail = () => {
-    const pos = new Float32Array(trailLen * 3);
+    const spine = new Float32Array(trailLen * 3);
+    const pos = new Float32Array(trailLen * 2 * 3);
+    const uvs = new Float32Array(trailLen * 2 * 2);
+    const indices = [];
+    for (let i = 0; i < trailLen; i++) {
+      const u = i / (trailLen - 1);
+      uvs[i * 4] = u;
+      uvs[i * 4 + 1] = 0;
+      uvs[i * 4 + 2] = u;
+      uvs[i * 4 + 3] = 1;
+      if (i < trailLen - 1) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.LineBasicMaterial({ color: '#f3f7fa', transparent: true, opacity: 0.0, depthWrite: false });
-    const line = new THREE.Line(geo, mat);
-    line.frustumCulled = false;
-    line.visible = false;
-    scene.add(line);
-    return { line, geo, mat, pos, tipWorld: new THREE.Vector3() };
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uOpacity: { value: 0.0 },
+        uTime: { value: 0.0 },
+        uColor: { value: new THREE.Color('#fff1d6') },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uOpacity;
+        uniform float uTime;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        void main() {
+          float crossRibbon = exp(-pow((vUv.y - 0.5) * 3.3, 2.0));
+          float headFade = smoothstep(0.0, 0.09, vUv.x);
+          float tailFade = pow(max(0.0, 1.0 - vUv.x), 1.75);
+          float curl = 0.76 + 0.24 * sin(vUv.x * 20.0 - uTime * 8.5 + vUv.y * 4.0);
+          float alpha = crossRibbon * headFade * tailFade * curl * uOpacity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    scene.add(mesh);
+    return { mesh, geo, mat, spine, pos, tipWorld: new THREE.Vector3() };
   };
   const trailL = makeWingTrail();
   const trailR = makeWingTrail();
-  const _tipLocalL = new THREE.Vector3(-4.2, 0.14, -0.05);
-  const _tipLocalR = new THREE.Vector3(4.2, 0.14, -0.05);
+  const _tipLocalL = new THREE.Vector3(-3.52, 0.24, 0.12);
+  const _tipLocalR = new THREE.Vector3(3.52, 0.24, 0.12);
 
   // Soft radial air-motes streaming past during high-speed dives (zero square point artifacts!)
   const streakCount = 76;
@@ -143,6 +202,7 @@ export async function createFlyableEagle(scene, renderer) {
     tuckBlend: 0,
     tailSpread: 0.0,
     liftBob: 0,
+    trailClear: 1.0,
     autoSoar: true,
     soarTime: 0,
     active: false,
@@ -157,7 +217,10 @@ export async function createFlyableEagle(scene, renderer) {
   function resetTrails(x, y, z) {
     for (const tr of [trailL, trailR]) {
       for (let i = 0; i < trailLen; i++) {
-        tr.pos[i * 3] = x; tr.pos[i * 3 + 1] = y; tr.pos[i * 3 + 2] = z;
+        tr.spine[i * 3] = x; tr.spine[i * 3 + 1] = y; tr.spine[i * 3 + 2] = z;
+        const vi = i * 6;
+        tr.pos[vi] = x; tr.pos[vi + 1] = y; tr.pos[vi + 2] = z;
+        tr.pos[vi + 3] = x; tr.pos[vi + 4] = y; tr.pos[vi + 5] = z;
       }
       tr.geo.attributes.position.needsUpdate = true;
     }
@@ -179,8 +242,8 @@ export async function createFlyableEagle(scene, renderer) {
     state.speed = 36;
     root.visible = !state.firstPerson;
     windMotes.visible = true;
-    trailL.line.visible = !state.firstPerson;
-    trailR.line.visible = !state.firstPerson;
+    trailL.mesh.visible = !state.firstPerson;
+    trailR.mesh.visible = !state.firstPerson;
     resetTrails(state.x, state.y, state.z);
   }
 
@@ -188,11 +251,11 @@ export async function createFlyableEagle(scene, renderer) {
     state.active = false;
     root.visible = false;
     windMotes.visible = false;
-    trailL.line.visible = false;
-    trailR.line.visible = false;
+    trailL.mesh.visible = false;
+    trailR.mesh.visible = false;
   }
 
-  function update(dt, elapsed, input, lookDelta = { yaw: 0, pitch: 0 }) {
+  function update(dt, elapsed, input, lookDelta = { yaw: 0, pitch: 0 }, camPosRef = null, atmoWeights = null) {
     if (!state.active) return null;
 
     const manual =
@@ -272,26 +335,57 @@ export async function createFlyableEagle(scene, renderer) {
       }
     }
 
-    // Move along 3D velocity vector & enforce HARD non-penetrable scenario collision!
+    // Sub-stepped 3D movement along velocity vector with HARD non-penetrable hill/cliff/massif collision!
     const fx = -Math.sin(state.yaw) * Math.cos(state.pitch);
     const fy = Math.sin(state.pitch);
     const fz = -Math.cos(state.yaw) * Math.cos(state.pitch);
 
-    const nextX = state.x + fx * state.speed * dt;
-    const nextY = state.y + fy * state.speed * dt;
-    const nextZ = state.z + fz * state.speed * dt;
-    const safe = resolveEagleCollision(nextX, nextY, nextZ, 6.8);
-    state.x = safe.x;
-    state.y = safe.y;
-    state.z = safe.z;
-
-    if (safe.hitGround && state.pitch < 0.06) {
-      // Natural raptor pull-up cushion skimming ridges or water surface
-      state.pitch = THREE.MathUtils.lerp(state.pitch, 0.14, Math.min(1, dt * 6.5));
+    const stepDist = state.speed * dt;
+    const subSteps = Math.max(1, Math.min(10, Math.ceil(stepDist / 2.0)));
+    const subDt = dt / subSteps;
+    let hitGround = false;
+    let hitSolid = false;
+    let inCave = false;
+    let curX = state.x;
+    let curY = state.y;
+    let curZ = state.z;
+    for (let s = 0; s < subSteps; s++) {
+      const safe = resolveEagleCollision(
+        curX + fx * state.speed * subDt,
+        curY + fy * state.speed * subDt,
+        curZ + fz * state.speed * subDt,
+        8.8
+      );
+      curX = safe.x;
+      curY = safe.y;
+      curZ = safe.z;
+      if (safe.hitGround) hitGround = true;
+      if (safe.hitSolid) hitSolid = true;
+      if (safe.inCave) inCave = true;
     }
-    if (safe.hitSolid) {
-      // Smoothly damp impact speed when sliding along a canyon cliff or 360m statue trunk
-      state.speed = THREE.MathUtils.lerp(state.speed, Math.min(state.speed, 28), Math.min(1, dt * 5.0));
+    state.x = curX;
+    state.y = curY;
+    state.z = curZ;
+
+    if (hitGround && state.pitch < 0.08) {
+      // Natural raptor pull-up cushion skimming ridges or water surface
+      state.pitch = THREE.MathUtils.lerp(state.pitch, 0.16, Math.min(1, dt * 7.0));
+    }
+    if (hitSolid) {
+      if (inCave) {
+        // Inside caves: gently steady speed & level pitch so grazing a tunnel wall or ceiling glides smoothly through!
+        state.speed = THREE.MathUtils.lerp(state.speed, Math.min(state.speed, 32), Math.min(1, dt * 4.5));
+        state.pitch = THREE.MathUtils.lerp(state.pitch, 0.0, Math.min(1, dt * 5.0));
+      } else {
+        // Outdoors: damp impact speed and flare upward when brushing a sheer canyon cliff, mountain, or 360m statue
+        state.speed = THREE.MathUtils.lerp(state.speed, Math.min(state.speed, 28), Math.min(1, dt * 5.5));
+        if (state.pitch < 0.24) {
+          state.pitch = THREE.MathUtils.lerp(state.pitch, 0.28, Math.min(1, dt * 5.0));
+        }
+      }
+      state.trailClear = THREE.MathUtils.lerp(state.trailClear, 0.0, Math.min(1, dt * 14.0));
+    } else {
+      state.trailClear = THREE.MathUtils.lerp(state.trailClear, 1.0, Math.min(1, dt * 3.5));
     }
 
     // --- Realistic Asymmetric Avian Wingbeat Biomechanics ---
@@ -387,24 +481,68 @@ export async function createFlyableEagle(scene, renderer) {
     root.rotation.z = state.roll;
     root.visible = !state.firstPerson;
 
-    // Update subtle high-speed wingtip condensation vortex trails during Shift boosts & steep dives
-    const trailOp = state.firstPerson ? 0 : clamp((state.speed - 68) / 140, 0, 0.26);
-    trailL.line.visible = trailOp > 0.01;
-    trailR.line.visible = trailOp > 0.01;
+    // Update 3D camera-facing tapered wingtip condensation vortex ribbons (delicate sunlit wisps while gliding, clearer on Shift surges & dives)
+    const speedFrac = clamp((state.speed - 34) / 68, 0, 1);
+    const bankBoost = clamp(Math.abs(state.roll) * 0.38, 0, 0.18);
+    const trailOp = state.firstPerson ? 0 : clamp((speedFrac * 0.28 + bankBoost * 0.18), 0, 0.34) * state.trailClear;
+    trailL.mesh.visible = trailOp > 0.012;
+    trailR.mesh.visible = trailOp > 0.012;
     if (dt > 0 && rig.wingOutL && rig.wingOutR) {
       root.updateMatrixWorld(true);
+      const refCam = camPosRef || _fallbackCam.set(state.x - fx * 14, state.y - fy * 14 + 4.2, state.z - fz * 14);
+      const widthScale = 0.72 + speedFrac * 0.45;
       for (const [tr, node, loc] of [[trailL, rig.wingOutL, _tipLocalL], [trailR, rig.wingOutR, _tipLocalR]]) {
         tr.tipWorld.copy(loc).applyMatrix4(node.matrixWorld);
         for (let i = trailLen - 1; i > 0; i--) {
-          tr.pos[i * 3] = tr.pos[(i - 1) * 3];
-          tr.pos[i * 3 + 1] = tr.pos[(i - 1) * 3 + 1];
-          tr.pos[i * 3 + 2] = tr.pos[(i - 1) * 3 + 2];
+          const i3 = i * 3;
+          const p3 = (i - 1) * 3;
+          tr.spine[i3] = tr.spine[p3];
+          tr.spine[i3 + 1] = tr.spine[p3 + 1];
+          tr.spine[i3 + 2] = tr.spine[p3 + 2];
         }
-        tr.pos[0] = tr.tipWorld.x;
-        tr.pos[1] = tr.tipWorld.y;
-        tr.pos[2] = tr.tipWorld.z;
+        tr.spine[0] = tr.tipWorld.x;
+        tr.spine[1] = tr.tipWorld.y;
+        tr.spine[2] = tr.tipWorld.z;
+
+        for (let i = 0; i < trailLen; i++) {
+          const i3 = i * 3;
+          _tCur.set(tr.spine[i3], tr.spine[i3 + 1], tr.spine[i3 + 2]);
+          const iPrev = Math.max(0, i - 1) * 3;
+          const iNext = Math.min(trailLen - 1, i + 1) * 3;
+          _tPrev.set(tr.spine[iPrev], tr.spine[iPrev + 1], tr.spine[iPrev + 2]);
+          _tNext.set(tr.spine[iNext], tr.spine[iNext + 1], tr.spine[iNext + 2]);
+          _tTan.subVectors(_tPrev, _tNext);
+          if (_tTan.lengthSq() < 1e-6) _tTan.set(fx, fy, fz);
+          else _tTan.normalize();
+
+          _tView.subVectors(refCam, _tCur);
+          if (_tView.lengthSq() < 1e-6) _tView.set(0, 1, 0);
+          else _tView.normalize();
+
+          _tSide.crossVectors(_tTan, _tView);
+          if (_tSide.lengthSq() < 1e-6) _tSide.set(0, 1, 0);
+          else _tSide.normalize();
+
+          const u = i / (trailLen - 1);
+          const halfW = (0.04 + Math.pow(u, 0.78) * 0.30) * widthScale;
+          const vi = i * 6;
+          tr.pos[vi] = _tCur.x + _tSide.x * halfW;
+          tr.pos[vi + 1] = _tCur.y + _tSide.y * halfW;
+          tr.pos[vi + 2] = _tCur.z + _tSide.z * halfW;
+          tr.pos[vi + 3] = _tCur.x - _tSide.x * halfW;
+          tr.pos[vi + 4] = _tCur.y - _tSide.y * halfW;
+          tr.pos[vi + 5] = _tCur.z - _tSide.z * halfW;
+        }
         tr.geo.attributes.position.needsUpdate = true;
-        tr.mat.opacity = trailOp;
+        tr.mat.uniforms.uOpacity.value = trailOp;
+        tr.mat.uniforms.uTime.value = elapsed;
+        if (atmoWeights) {
+          tr.mat.uniforms.uColor.value.setRGB(
+            1.0 * atmoWeights.x + 0.92 * atmoWeights.y + 0.72 * atmoWeights.z,
+            0.94 * atmoWeights.x + 0.98 * atmoWeights.y + 0.88 * atmoWeights.z,
+            0.82 * atmoWeights.x + 1.0 * atmoWeights.y + 1.0 * atmoWeights.z
+          );
+        }
       }
     }
 
@@ -453,5 +591,5 @@ export async function createFlyableEagle(scene, renderer) {
     return { camPos, camLook, fov, roll: state.roll * 0.24 };
   }
 
-  return { state, enter, exit, triggerScream, update, model: { group: root } };
+  return { state, enter, exit, triggerScream, update, model: { group: root }, trails: [trailL.mesh, trailR.mesh], windMotes };
 }
