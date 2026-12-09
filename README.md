@@ -1,6 +1,9 @@
 # The Argonath — Gate of Kings
 
-Interactive real-time 3D WebGL experience down the River Anduin past Anárion and Isildur, built with Three.js, Blender 5.3.1, and Web Audio synthesis.
+Interactive real-time 60 FPS 3D WebGL experience down the River Anduin past Anárion and Isildur, built with Three.js, Blender 5.3.1, Nano Banana PBR materials, and procedural Web Audio synthesis.
+
+- **Live Demo:** https://argonath-river-phi.vercel.app
+- **Technical Showcase & Architecture Brief:** [technical_showcase_and_promo.md](technical_showcase_and_promo.md)
 
 ## Controls
 
