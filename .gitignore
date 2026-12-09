@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.vercel/
+package-lock.json
+work/
+blender/previews/
+blender/*.blend
+*.blend1
+__pycache__/
+.DS_Store
+*.log
+.vercel

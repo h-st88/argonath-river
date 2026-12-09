@@ -1,0 +1,11 @@
+work/
+blender/
+scripts/
+.github/
+node_modules/
+dist/
+.DS_Store
+*.blend
+*.blend1
+*.log
+__pycache__/
