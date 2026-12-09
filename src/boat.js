@@ -9,65 +9,35 @@ import {
   clamp,
 } from './river.js';
 
-/**
- * Handcrafted woven wool / leather texture for the first-person seated ranger/elven traveler
- * so looking straight down inside the oak skiff feels rich, tactile, and grounded.
- */
-function createWoolFabricTexture(hexA, hexB, size = 128) {
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = hexA;
-  ctx.fillRect(0, 0, size, size);
-  ctx.strokeStyle = hexB;
-  ctx.globalAlpha = 0.28;
-  ctx.lineWidth = 1;
-  for (let i = 0; i < size; i += 3) {
-    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.stroke();
-  }
-  ctx.globalAlpha = 0.09;
-  for (let i = 0; i < 140; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#0d120e' : hexB;
-    ctx.fillRect((i * 37) % size, (i * 71) % size, 3, 2);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  return tex;
-}
-
-const _upAxis = new THREE.Vector3(0, 1, 0);
-const _segDir = new THREE.Vector3();
-const _midPt = new THREE.Vector3();
+const _yAxis = new THREE.Vector3(0, 1, 0);
+const _xAxis = new THREE.Vector3(1, 0, 0);
 const _ikDiff = new THREE.Vector3();
-const _ikPole = new THREE.Vector3();
 const _ikPerp = new THREE.Vector3();
+const _restDir = new THREE.Vector3();
+const _desDir = new THREE.Vector3();
+const _deltaQ = new THREE.Quaternion();
+const _parentQ = new THREE.Quaternion();
+const _parentQInv = new THREE.Quaternion();
+const _upperBoatQ = new THREE.Quaternion();
+const _foreBoatQ = new THREE.Quaternion();
+const _handBoatQ = new THREE.Quaternion();
+const _tmpQ = new THREE.Quaternion();
+const _invRootM = new THREE.Matrix4();
+const _boneM = new THREE.Matrix4();
+const _shoulderLocal = new THREE.Vector3();
+const _wristTarget = new THREE.Vector3();
+const _elbowTarget = new THREE.Vector3();
+const _handOffset = new THREE.Vector3();
+const _oarAxisLocal = new THREE.Vector3();
 
 /**
- * Orient & stretch a unit-height (y in [-0.5, +0.5]) limb mesh seamlessly between exact 3D points A and B
- * using quaternion.setFromUnitVectors — completely eliminates Euler axis twisting or floating gaps!
- */
-function alignSegment(mesh, a, b, radX = 1, radZ = 1) {
-  _segDir.subVectors(b, a);
-  const len = Math.max(0.001, _segDir.length());
-  _segDir.multiplyScalar(1 / len);
-  _midPt.addVectors(a, b).multiplyScalar(0.5);
-  mesh.position.copy(_midPt);
-  mesh.quaternion.setFromUnitVectors(_upAxis, _segDir);
-  mesh.scale.set(radX, len, radZ);
-}
-
-/**
- * Exact analytic 2-bone law-of-cosines IK elbow solver so shoulders -> elbows -> gloved hands
- * stay seamlessly connected to the real moving inboard wooden oar handles on EVERY frame!
+ * Exact analytic 2-bone law-of-cosines IK elbow solver so sculpted skinned shoulders -> elbows -> wrists
+ * stay seamlessly locked to the moving leather-wrapped oak oar handles on EVERY frame!
  */
 function solveTwoBoneIK(shoulder, target, poleDir, len1, len2, outElbow) {
   _ikDiff.subVectors(target, shoulder);
   const rawD = _ikDiff.length();
-  const minD = Math.abs(len1 - len2) + 0.02;
+  const minD = Math.abs(len1 - len2) + 0.025;
   const maxD = len1 + len2 - 0.008;
   const d = clamp(rawD, minD, maxD);
   if (rawD > 1e-5) _ikDiff.multiplyScalar(1 / rawD);
@@ -77,7 +47,6 @@ function solveTwoBoneIK(shoulder, target, poleDir, len1, len2, outElbow) {
   const along = len1 * cosA;
   const perp = Math.sqrt(Math.max(0, len1 * len1 - along * along));
 
-  // Project pole direction perpendicular to shoulder->target axis
   const dotP = poleDir.dot(_ikDiff);
   _ikPerp.copy(poleDir).addScaledVector(_ikDiff, -dotP);
   if (_ikPerp.lengthSq() < 1e-6) _ikPerp.set(0, -1, 0);
@@ -87,376 +56,216 @@ function solveTwoBoneIK(shoulder, target, poleDir, len1, len2, outElbow) {
 }
 
 /**
- * Grounded first-person seated lower body calibrated 1:1 to EXACT measured `elven_boat.glb` coordinates:
- *  - Rower oak cross-bench (`thwart`): z = +0.68, spans [+0.50, +0.86], top surface y = +0.322
- *  - Open oak slatted floor well:      z in [-0.50, +0.50], top surface y = +0.075
- *  - Forward oak cross-bench edge:     z = -0.50 (boots sit at z = -0.10..-0.35 -> 15cm clear, ZERO clipping!)
- *  - Oar pivots:                       (-1.24, +0.46, -0.08) & (+1.24, +0.46, -0.08)
- *  - Bow seated eye camera:            (0, +1.58, +0.66)
- *
- * ZERO open floating torso cylinder cutoff, ZERO floating thighs, ZERO disconnected gloves!
+ * Bind our Blender 5.3 sculpted & skinned Elven Ranger (`fp_boatman.glb`) to real-time 2-bone
+ * skeletal IK so the draped Lothlorien wool sleeves, embossed 3-strap leather vambraces, and
+ * 5-fingered leather gloves grip the moving oak oar handles organically with ZERO seam breaks!
  */
-function buildFirstPersonLowerBody() {
-  const root = new THREE.Group();
-  root.name = 'FirstPersonLowerBody';
+function setupSkinnedFirstPersonBoatman(fpGltfScene, maxAniso) {
+  const root = fpGltfScene;
+  root.name = 'FirstPersonBoatman';
 
-  const cloakTex = createWoolFabricTexture('#2d3f2e', '#1b271d');
-  const tunicTex = createWoolFabricTexture('#243028', '#3c4d3e');
-  const trouserTex = createWoolFabricTexture('#26292c', '#16181a');
-
-  const cloakMat = new THREE.MeshStandardMaterial({
-    map: cloakTex,
-    roughness: 0.90,
-    metalness: 0.02,
-    side: THREE.DoubleSide,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: '#a8b4a8',
-    roughness: 0.45,
-    metalness: 0.36,
-  });
-  const tunicMat = new THREE.MeshStandardMaterial({
-    map: tunicTex,
-    roughness: 0.88,
-    side: THREE.DoubleSide,
-  });
-  const trouserMat = new THREE.MeshStandardMaterial({
-    map: trouserTex,
-    roughness: 0.92,
-  });
-  const leatherMat = new THREE.MeshStandardMaterial({
-    color: '#3a2618',
-    roughness: 0.58,
-    metalness: 0.06,
-  });
-  const gloveMat = new THREE.MeshStandardMaterial({
-    color: '#2d1e13',
-    roughness: 0.54,
-    metalness: 0.08,
-  });
-  const soleMat = new THREE.MeshStandardMaterial({
-    color: '#18110c',
-    roughness: 0.88,
-  });
-  const silverMat = new THREE.MeshStandardMaterial({
-    color: '#cfd6da',
-    roughness: 0.28,
-    metalness: 0.82,
-  });
-
-  // 1. Folded Lothlorien cloak cushion resting FLAT ON the real oak rowing seat (y_top = 0.322, z = +0.68)
-  const seatCushion = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.37, 0.075, 18), cloakMat);
-  seatCushion.scale.set(1.24, 1.0, 0.72);
-  seatCushion.position.set(0, 0.356, 0.67);
-  seatCushion.receiveShadow = true;
-  root.add(seatCushion);
-
-  // 2. Soft closed rounded torso/waist group (tilts subtly forward & back during rowing strokes!)
-  // Uses a smooth closed capsule/ellipsoid tucked beneath camera height — NEVER an awkward open cylinder rim!
-  const torsoGroup = new THREE.Group();
-  torsoGroup.position.set(0, 0.40, 0.68);
-  root.add(torsoGroup);
-
-  const lowerTorso = new THREE.Mesh(new THREE.SphereGeometry(0.24, 18, 14), tunicMat);
-  lowerTorso.scale.set(1.16, 1.48, 0.78);
-  lowerTorso.position.set(0, 0.26, 0.01);
-  lowerTorso.receiveShadow = true;
-  torsoGroup.add(lowerTorso);
-
-  // Subtle folded Lothlorien cloak lapel / shawl collar framing chest edges when looking straight down
-  for (const side of [-1, 1]) {
-    const lapel = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.34, 6, 10), cloakMat);
-    lapel.position.set(side * 0.21, 0.34, -0.02);
-    lapel.rotation.set(0.18, side * 0.14, side * -0.18);
-    lapel.scale.set(1.1, 1.0, 0.68);
-    torsoGroup.add(lapel);
-  }
-
-  // Weathered leather ranger belt & silver leaf-clasp resting right across seated waist (y_boat ≈ 0.51)
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.028, 8, 26), leatherMat);
-  belt.scale.set(1.18, 0.80, 1.0);
-  belt.rotation.x = Math.PI * 0.5 + 0.12;
-  belt.position.set(0, 0.11, -0.02);
-  torsoGroup.add(belt);
-
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.056, 0.022), silverMat);
-  buckle.position.set(0, 0.10, -0.205);
-  buckle.rotation.x = 0.22;
-  torsoGroup.add(buckle);
-
-  const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.095, 0.044), leatherMat);
-  pouch.position.set(0.22, 0.08, -0.11);
-  pouch.rotation.y = 0.55;
-  torsoGroup.add(pouch);
-
-  // 3. Pleated wool tunic lap skirt resting gently ON TOP of seated thighs (y = 0.49 -> 0.39, z = 0.55 -> 0.16)
-  const lapGeo = new THREE.PlaneGeometry(0.46, 0.44, 12, 10);
-  const lp = lapGeo.attributes.position;
-  for (let i = 0; i < lp.count; i++) {
-    const x = lp.getX(i);
-    const y = lp.getY(i);
-    const t = clamp((0.22 - y) / 0.44, 0, 1); // 0 belt -> 1 between knees
-    const pleat = Math.sin(x * 26.0) * 0.014 * t;
-    const centerDip = -Math.exp(-(x * x) / (0.11 * 0.11)) * 0.045 * t;
-    const curveZ = -t * 0.40;
-    const curveY = -Math.pow(t, 1.65) * 0.12 + centerDip + pleat;
-    lp.setXYZ(i, x * (0.86 + t * 0.34), curveY, curveZ);
-  }
-  lapGeo.computeVertexNormals();
-  lapGeo.computeBoundingSphere();
-  const lap = new THREE.Mesh(lapGeo, tunicMat);
-  lap.position.set(0, 0.495, 0.55);
-  lap.receiveShadow = true;
-  root.add(lap);
-
-  // Graceful Lothlorien forest-green cloak skirts draped over outer thighs & bench rim (down to y = 0.16)
-  for (const side of [-1, 1]) {
-    const cGeo = new THREE.PlaneGeometry(0.30, 0.54, 8, 10);
-    const cp = cGeo.attributes.position;
-    for (let i = 0; i < cp.count; i++) {
-      const u = clamp((cp.getX(i) + 0.15) / 0.30, 0, 1); // 0 inner thigh top -> 1 outer hanging skirt
-      const v = clamp((0.27 - cp.getY(i)) / 0.54, 0, 1); // 0 hip -> 1 calf drape
-      const fold = Math.sin(u * Math.PI * 3.0 + v * 2.2) * 0.016;
-      const px = side * (0.14 + u * 0.23 + v * 0.05);
-      const py = 0.49 - Math.pow(u, 1.4) * 0.21 - v * 0.13 + fold;
-      const pz = 0.67 - v * 0.44 - (1 - u) * 0.06;
-      cp.setXYZ(i, px, py, pz);
+  const bones = {};
+  root.traverse((obj) => {
+    if (obj.isBone) {
+      bones[obj.name] = obj;
     }
-    cGeo.computeVertexNormals();
-    cGeo.computeBoundingSphere();
-    const drape = new THREE.Mesh(cGeo, cloakMat);
-    drape.receiveShadow = true;
-    root.add(drape);
+    if (obj.isMesh) {
+      obj.castShadow = false;
+      obj.receiveShadow = true;
+      // Prevent Three.js frustum culler from popping SkinnedMesh arms when looking steeply down!
+      if (obj.isSkinnedMesh) obj.frustumCulled = false;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if (m.map) m.map.anisotropy = maxAniso;
+        if (m.normalMap) m.normalMap.anisotropy = maxAniso;
+        if (m.roughnessMap) m.roughnessMap.anisotropy = maxAniso;
+        // Subtle tactile natural sheen on metal/leather without chalky glare
+        m.envMapIntensity = m.metalness > 0.5 ? 0.95 : 0.68;
+      }
+    }
+  });
 
-    const hemA = new THREE.Vector3(side * 0.16, 0.47, 0.56);
-    const hemB = new THREE.Vector3(side * 0.25, 0.35, 0.18);
-    const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 1.0, 6), trimMat);
-    alignSegment(hem, hemA, hemB, 1, 1);
-    root.add(hem);
-  }
+  root.updateMatrixWorld(true);
+  const spine = bones['Spine'] || null;
+  const restSpineQ = spine ? spine.quaternion.clone() : new THREE.Quaternion();
 
-  // 4. Anatomically exact seated legs resting ON oak seat (y = 0.322) -> open well oak floor (y = 0.075)!
-  const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 14);
-  const unitTaper = new THREE.CylinderGeometry(0.84, 1.04, 1, 14);
+  // Blender glTF exports bone names either with '.' (`UpperArm.L`) or sanitized (`UpperArmL`)
+  const findBone = (base, tag) => bones[`${base}.${tag}`] || bones[`${base}_${tag}`] || bones[`${base}${tag}`] || null;
 
-  for (const side of [-1, 1]) {
-    const hip = new THREE.Vector3(side * 0.145, 0.415, 0.62);
-    const knee = new THREE.Vector3(side * 0.205, 0.405, 0.15);
-    const ankle = new THREE.Vector3(side * 0.192, 0.145, -0.11);
+  const arms = [];
+  for (const [side, tag] of [[-1, 'L'], [1, 'R']]) {
+    const upper = findBone('UpperArm', tag);
+    const fore = findBone('Forearm', tag);
+    const hand = findBone('Hand', tag);
+    if (!upper || !fore || !hand) continue;
 
-    // Thigh resting flat directly on top of the y = 0.322 oak thwart (bottom edge at 0.408 - 0.088 = 0.320!)
-    const thigh = new THREE.Mesh(unitTaper, trouserMat);
-    alignSegment(thigh, hip, knee, 0.092, 0.086);
-    thigh.castShadow = true;
-    thigh.receiveShadow = true;
-    root.add(thigh);
+    const len1 = Math.max(0.24, fore.position.length());
+    const len2 = Math.max(0.18, hand.position.length());
 
-    // Smooth knee joint cap
-    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.086, 12, 10), trouserMat);
-    kneeCap.position.copy(knee);
-    kneeCap.scale.set(1.0, 0.96, 1.04);
-    root.add(kneeCap);
-
-    // Upper shin wool trouser down to leather riding-boot cuff
-    const bootTop = new THREE.Vector3().lerpVectors(knee, ankle, 0.34);
-    const shin = new THREE.Mesh(unitTaper, trouserMat);
-    alignSegment(shin, knee, bootTop, 0.078, 0.076);
-    shin.castShadow = true;
-    root.add(shin);
-
-    // Worn dark-leather riding boot shaft aligned seamlessly along exact knee -> ankle line!
-    const bootShaft = new THREE.Mesh(unitTaper, leatherMat);
-    alignSegment(bootShaft, bootTop, ankle, 0.076, 0.074);
-    bootShaft.castShadow = true;
-    root.add(bootShaft);
-
-    // Rolled leather boot cuff ring centered right at bootTop perpendicular to shin
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.077, 0.015, 7, 16), leatherMat);
-    const shinDir = new THREE.Vector3().subVectors(bootTop, ankle).normalize();
-    cuff.position.copy(bootTop);
-    cuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), shinDir);
-    root.add(cuff);
-
-    // Sculpted ranger riding boot planted FLAT directly on oak floor slats (y_floor = +0.075)!
-    // Heel at z = -0.09, toe at z = -0.35 -> 15cm clear of forward oak bench at z = -0.50!
-    const bootGroup = new THREE.Group();
-    bootGroup.position.set(side * 0.192, 0.075, -0.11);
-    bootGroup.rotation.y = side * -0.14; // Natural relaxed outward foot turnout
-
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.024, 0.27), soleMat);
-    sole.position.set(0, 0.012, -0.11);
-    bootGroup.add(sole);
-
-    const heel = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.032, 0.085), soleMat);
-    heel.position.set(0, 0.016, -0.015);
-    bootGroup.add(heel);
-
-    const vamp = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.145, 7, 12), leatherMat);
-    vamp.rotation.x = Math.PI * 0.5;
-    vamp.scale.set(1.04, 1.0, 0.78);
-    vamp.position.set(0, 0.052, -0.115);
-    bootGroup.add(vamp);
-
-    const ankleCup = new THREE.Mesh(new THREE.SphereGeometry(0.064, 10, 8), leatherMat);
-    ankleCup.position.set(0, 0.068, -0.01);
-    bootGroup.add(ankleCup);
-
-    // Instep strap + tiny silver buckle for rich close-up look-down detail
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.124, 0.018, 0.028), soleMat);
-    strap.position.set(0, 0.072, -0.06);
-    bootGroup.add(strap);
-    const bootBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.022, 0.026), silverMat);
-    bootBuckle.position.set(side * 0.062, 0.072, -0.06);
-    bootGroup.add(bootBuckle);
-
-    root.add(bootGroup);
-  }
-
-  // 5. Dynamic 2-bone IK draped rowing arms + leather bracers + sculpted clasped gloved hands!
-  const arms = {};
-  for (const [side, key] of [[-1, 'left'], [1, 'right']]) {
-    const upperSleeve = new THREE.Mesh(unitTaper, cloakMat);
-    upperSleeve.castShadow = true;
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.064, 10, 8), cloakMat);
-    const foreSleeve = new THREE.Mesh(unitTaper, cloakMat);
-    foreSleeve.castShadow = true;
-    const bracer = new THREE.Mesh(unitTaper, leatherMat);
-    const bracerCuff = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.010, 6, 12), trimMat);
-
-    // Sculpted gloved fist wrapping snugly around the cylindrical wooden oar handle
-    const handGroup = new THREE.Group();
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.050, 12, 10), gloveMat);
-    palm.scale.set(1.18, 0.86, 1.06);
-    handGroup.add(palm);
-
-    // 4 curled leather fingers gripping top/front of oar shaft
-    const fingers = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.055, 5, 8), gloveMat);
-    fingers.rotation.z = Math.PI * 0.5;
-    fingers.position.set(0, 0.018, -0.028);
-    handGroup.add(fingers);
-
-    // Opposed thumb curled over inboard rim
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.036, 4, 8), gloveMat);
-    thumb.position.set(-side * 0.036, 0.024, 0.012);
-    thumb.rotation.set(0.4, 0, side * 0.55);
-    handGroup.add(thumb);
-
-    root.add(upperSleeve, elbowJoint, foreSleeve, bracer, bracerCuff, handGroup);
-    arms[key] = {
+    arms.push({
       side,
-      upperSleeve,
-      elbowJoint,
-      foreSleeve,
-      bracer,
-      bracerCuff,
-      handGroup,
-      shoulder: new THREE.Vector3(side * 0.23, 0.80, 0.62),
-      pole: new THREE.Vector3(side * 0.46, -0.78, 0.40).normalize(),
-      elbow: new THREE.Vector3(),
-      wrist: new THREE.Vector3(),
-      foreEnd: new THREE.Vector3(),
-      shaftDir: new THREE.Vector3(),
-    };
+      upper,
+      fore,
+      hand,
+      len1,
+      len2,
+      restUpperQ: upper.quaternion.clone(),
+      restForeQ: fore.quaternion.clone(),
+      restHandQ: hand.quaternion.clone(),
+      // Natural slightly downward & outward elbow bend pole (human rowing anatomy!)
+      pole: new THREE.Vector3(side * 0.56, -0.78, 0.28).normalize(),
+    });
   }
 
-  const updateIK = (leftGripBoat, rightGripBoat, leftQuat, rightQuat, strokeLean) => {
-    // Subtle natural rowing body sway synchronized with oar pull
-    torsoGroup.rotation.x = strokeLean * 0.14;
+  const updateIK = (leftGripBoat, rightGripBoat) => {
+    // True ergonomic rowing torso lean driven directly by real oar grip Z position:
+    // leans forward toward -Z when oar handles reach forward (catch), pulls subtly upright on drive finish!
+    if (spine && leftGripBoat && rightGripBoat) {
+      const avgZ = 0.5 * (leftGripBoat.z + rightGripBoat.z);
+      // Positive forward lean rotates +Y toward -Z around +X (negative X angle in right-handed Three.js!)
+      const forwardLean = clamp((0.18 - avgZ) * 0.95, -0.14, 0.34);
+      spine.quaternion.copy(restSpineQ).multiply(_tmpQ.setFromAxisAngle(_xAxis, -forwardLean));
+    }
+    root.updateMatrixWorld(true);
+    _invRootM.copy(root.matrixWorld).invert();
 
-    const pairs = [
-      [arms.left, leftGripBoat, leftQuat],
-      [arms.right, rightGripBoat, rightQuat],
-    ];
-    for (const [arm, gripPos, oarQuat] of pairs) {
+    for (const arm of arms) {
+      const gripPos = arm.side < 0 ? leftGripBoat : rightGripBoat;
       if (!gripPos) continue;
-      arm.shoulder.set(arm.side * 0.23, 0.80 - Math.abs(strokeLean) * 0.02, 0.62 - strokeLean * 0.075);
 
-      // Compute exact elbow via analytic 2-bone IK (auto-accommodates full reach so arms never separate!)
-      const reach = arm.shoulder.distanceTo(gripPos);
-      const l1 = Math.max(0.42, reach * 0.54);
-      const l2 = Math.max(0.40, reach * 0.52);
-      solveTwoBoneIK(arm.shoulder, gripPos, arm.pole, l1, l2, arm.elbow);
+      // Exact shoulder position & parent (Spine) rotation in boat-local space
+      _boneM.multiplyMatrices(_invRootM, arm.upper.matrixWorld);
+      _shoulderLocal.setFromMatrixPosition(_boneM);
 
-      // Place upper wool sleeve (shoulder -> elbow)
-      alignSegment(arm.upperSleeve, arm.shoulder, arm.elbow, 0.068, 0.064);
-      arm.elbowJoint.position.copy(arm.elbow);
+      _boneM.multiplyMatrices(_invRootM, arm.upper.parent.matrixWorld);
+      _parentQ.setFromRotationMatrix(_boneM);
+      _parentQInv.copy(_parentQ).invert();
 
-      // Place forearm wool sleeve (elbow -> bracer start 62% along forearm)
-      arm.foreEnd.lerpVectors(arm.elbow, gripPos, 0.62);
-      alignSegment(arm.foreSleeve, arm.elbow, arm.foreEnd, 0.060, 0.056);
+      // Target wrist sits 6.8cm aft & 2.0cm above the oar shaft center so curled 5-fingered gloves hug the ribbed leather wrap!
+      _handOffset.set(arm.side * -0.008, 0.020, 0.068);
+      _wristTarget.copy(gripPos).add(_handOffset);
 
-      // Place laced leather wrist bracer (62% -> 94% right into gloved wrist)
-      arm.wrist.lerpVectors(arm.elbow, gripPos, 0.94);
-      alignSegment(arm.bracer, arm.foreEnd, arm.wrist, 0.048, 0.044);
+      // Keep reach smoothly within biological arm span so 5-fingered gloves stay locked around the oar handles!
+      const maxReach = (arm.len1 + arm.len2) * 0.992;
+      _ikDiff.subVectors(_wristTarget, _shoulderLocal);
+      const dist = _ikDiff.length();
+      if (dist > maxReach) {
+        _wristTarget.copy(_shoulderLocal).addScaledVector(_ikDiff, maxReach / dist);
+      }
 
-      const fDir = arm.shaftDir.subVectors(arm.wrist, arm.foreEnd).normalize();
-      arm.bracerCuff.position.copy(arm.foreEnd);
-      arm.bracerCuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), fDir);
+      // 1. Solve exact analytic 2-bone elbow position
+      solveTwoBoneIK(_shoulderLocal, _wristTarget, arm.pole, arm.len1, arm.len2, _elbowTarget);
 
-      // Clamp gloved hand DEAD-CENTER onto the wooden oar handle grip, rotating cleanly with the oar!
-      arm.handGroup.position.copy(gripPos);
-      if (oarQuat) arm.handGroup.quaternion.copy(oarQuat);
+      // 2. Minimal-arc rotation for UpperArm from its natural sculpted rest pose -> shoulder->elbow direction
+      _upperBoatQ.copy(_parentQ).multiply(arm.restUpperQ);
+      _restDir.copy(_yAxis).applyQuaternion(_upperBoatQ).normalize();
+      _desDir.subVectors(_elbowTarget, _shoulderLocal).normalize();
+      _deltaQ.setFromUnitVectors(_restDir, _desDir);
+      _upperBoatQ.premultiply(_deltaQ);
+      arm.upper.quaternion.copy(_parentQInv).multiply(_upperBoatQ);
+
+      // 3. Minimal-arc rotation for Forearm from its rest pose -> elbow->wrist direction
+      _foreBoatQ.copy(_upperBoatQ).multiply(arm.restForeQ);
+      _restDir.copy(_yAxis).applyQuaternion(_foreBoatQ).normalize();
+      _desDir.subVectors(_wristTarget, _elbowTarget).normalize();
+      _deltaQ.setFromUnitVectors(_restDir, _desDir);
+      _foreBoatQ.premultiply(_deltaQ);
+      _tmpQ.copy(_upperBoatQ).invert();
+      arm.fore.quaternion.copy(_tmpQ).multiply(_foreBoatQ);
+
+      // 4. Aim sculpted 5-fingered Hand gently from wrist into the oar grip center (natural wrist flexion!)
+      _handBoatQ.copy(_foreBoatQ).multiply(arm.restHandQ);
+      _restDir.copy(_yAxis).applyQuaternion(_handBoatQ).normalize();
+      _desDir.subVectors(gripPos, _wristTarget);
+      if (_desDir.lengthSq() > 1e-6) {
+        _desDir.normalize();
+        _deltaQ.setFromUnitVectors(_restDir, _desDir);
+        _handBoatQ.premultiply(_deltaQ);
+      }
+      _tmpQ.copy(_foreBoatQ).invert();
+      arm.hand.quaternion.copy(_tmpQ).multiply(_handBoatQ);
     }
   };
 
-  return { group: root, arms, updateIK, unitCyl };
+  return { group: root, updateIK };
 }
 
 /**
- * Measure an oar's true inboard tip from its actual GLB geometry bounding box and attach
- * an authentic turned-oak & leather-wrapped ergonomic sculling grip extension reaching comfortably
- * inward so the player's gloved hands sit clearly framed inside the 58° first-person view!
+ * Attach an authentic turned dark-oak & stitched-leather ergonomic sculling handle extension
+ * inboard of the GLB oarloom, calibrated so the boatman's 5-fingered leather gloves lock cleanly
+ * around the leather wrap in a relaxed bent-elbow rowing posture!
  */
-function attachOarGripExtension(oarObj, side) {
-  // Exact verified GLB inboard tip of OarLeft (+0.425) / OarRight (-0.425) relative to oarlock pivot (+-1.24, 0.46, -0.08).
-  // (Never use a single overwriting traverse over sub-meshes, or the outboard blade primitive overrides the inboard tip!)
+function attachOarGripExtension(oarObj, side, textures) {
   const inDir = -side; // +1 for left oar (extends toward +X center), -1 for right oar (extends toward -X center)
-  if (!oarObj) return new THREE.Vector3(side * 0.52, 0.54, -0.08);
+  if (!oarObj) return new THREE.Vector3(side * 0.40, 0.56, 0.08);
   const tipX = inDir * 0.425;
   const tipY = 0;
   const tipZ = 0;
 
-  const extLen = 0.42; // Extends inboard wooden loom from x = +-0.815 -> +-0.415 (ergonomic sculling grip at +-0.515!)
+  // Extends inboard loom from x_local = +-0.425 -> +-0.96 (grip center at +-0.855 -> x_boat ≈ +-0.40m!)
+  const extLen = 0.54;
   const gripWoodMat = new THREE.MeshStandardMaterial({
-    color: '#63442a',
-    roughness: 0.58,
+    map: textures?.wood?.map || null,
+    normalMap: textures?.wood?.normalMap || null,
+    roughnessMap: textures?.wood?.roughnessMap || null,
+    color: '#9b7b5c',
+    roughness: 0.64,
     metalness: 0.04,
   });
   const wrapLeatherMat = new THREE.MeshStandardMaterial({
-    color: '#2b1a10',
-    roughness: 0.72,
-    metalness: 0.05,
+    color: '#2b1b12',
+    roughness: 0.68,
+    metalness: 0.04,
   });
-  const brassRingMat = new THREE.MeshStandardMaterial({
-    color: '#d4b26a',
-    roughness: 0.30,
-    metalness: 0.82,
+  const bronzeMat = new THREE.MeshStandardMaterial({
+    color: '#8f7a52',
+    roughness: 0.44,
+    metalness: 0.72,
   });
 
-  const loom = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, extLen, 12), gripWoodMat);
+  // Tapered turned oak shaft seamlessly extending the oar loom
+  const loom = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.032, extLen, 16), gripWoodMat);
   loom.rotation.z = side < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
   loom.position.set(tipX + inDir * (extLen * 0.5 - 0.04), tipY, tipZ);
   oarObj.add(loom);
 
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.032, 14), brassRingMat);
+  // Subtle aged-bronze ferrule band at the loom join (no glowing yellow ring!)
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0335, 0.0335, 0.024, 16), bronzeMat);
   collar.rotation.z = Math.PI * 0.5;
-  collar.position.set(tipX + inDir * 0.01, tipY, tipZ);
+  collar.position.set(tipX + inDir * 0.008, tipY, tipZ);
   oarObj.add(collar);
 
-  const handleWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 0.16, 12), wrapLeatherMat);
+  // Hand-stitched ribbed dark-leather rowing grip wrap
+  const gripLocalX = tipX + inDir * (extLen - 0.115); // +-0.850 local -> x_boat ≈ +-0.405m!
+  const handleWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.0275, 0.0285, 0.175, 16), wrapLeatherMat);
   handleWrap.rotation.z = Math.PI * 0.5;
-  const gripLocalX = tipX + inDir * (extLen - 0.13); // +-0.715 local -> x_boat = +-0.525m!
   handleWrap.position.set(gripLocalX, tipY, tipZ);
   oarObj.add(handleWrap);
 
-  const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.030, 10, 8), brassRingMat);
-  pommel.position.set(tipX + inDir * (extLen - 0.035), tipY, tipZ);
-  oarObj.add(pommel);
+  // Subtle cord-wrap grip ribs for crisp close-up tactility
+  for (let r = -3; r <= 3; r++) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.0282, 0.0022, 6, 16), wrapLeatherMat);
+    rib.rotation.y = Math.PI * 0.5;
+    rib.position.set(gripLocalX + r * 0.022, tipY, tipZ);
+    oarObj.add(rib);
+  }
+
+  // Refined tapered dark-wood + antiqued bronze end-cap ferrule (replaces cartoonish gold sphere!)
+  const endRing = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.0275, 0.016, 16), bronzeMat);
+  endRing.rotation.z = Math.PI * 0.5;
+  endRing.position.set(tipX + inDir * (extLen - 0.022), tipY, tipZ);
+  oarObj.add(endRing);
+
+  const endCap = new THREE.Mesh(new THREE.SphereGeometry(0.0255, 12, 10), gripWoodMat);
+  endCap.scale.set(0.65, 1.0, 1.0);
+  endCap.position.set(tipX + inDir * (extLen - 0.014), tipY, tipZ);
+  oarObj.add(endCap);
 
   return new THREE.Vector3(gripLocalX, tipY, tipZ);
 }
 
-function instantiateSkiff(templateScene, textures, maxAniso, { isPlayer = true } = {}) {
+function instantiateSkiff(templateScene, textures, maxAniso, { isPlayer = true, fpGltfScene = null } = {}) {
   const root = templateScene.clone(true);
   let leftOar = null;
   let rightOar = null;
@@ -497,10 +306,12 @@ function instantiateSkiff(templateScene, textures, maxAniso, { isPlayer = true }
   let leftGripLocal = null;
   let rightGripLocal = null;
   if (isPlayer) {
-    leftGripLocal = attachOarGripExtension(leftOar, -1);
-    rightGripLocal = attachOarGripExtension(rightOar, 1);
-    fpBody = buildFirstPersonLowerBody();
-    root.add(fpBody.group);
+    leftGripLocal = attachOarGripExtension(leftOar, -1, textures);
+    rightGripLocal = attachOarGripExtension(rightOar, 1, textures);
+    if (fpGltfScene) {
+      fpBody = setupSkinnedFirstPersonBoatman(fpGltfScene, maxAniso);
+      root.add(fpBody.group);
+    }
   }
 
   const lanternHaloMat = new THREE.SpriteMaterial({
@@ -530,9 +341,12 @@ function instantiateSkiff(templateScene, textures, maxAniso, { isPlayer = true }
 export async function createBoats(scene, renderer, textures) {
   const loader = createGLTFLoader();
   const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  const gltf = await new Promise((resolve, reject) => loader.load('./models/elven_boat.glb', resolve, undefined, reject));
+  const [gltf, fpGltf] = await Promise.all([
+    new Promise((resolve, reject) => loader.load('./models/elven_boat.glb', resolve, undefined, reject)),
+    new Promise((resolve, reject) => loader.load('./models/fp_boatman.glb', resolve, undefined, reject)),
+  ]);
 
-  const playerSkiff = instantiateSkiff(gltf.scene, textures, maxAniso, { isPlayer: true });
+  const playerSkiff = instantiateSkiff(gltf.scene, textures, maxAniso, { isPlayer: true, fpGltfScene: fpGltf.scene });
   scene.add(playerSkiff.group);
 
   // 3 tiny authentic pinpoint Fellowship skiffs gliding near the feet of the 360m Kings
@@ -795,25 +609,25 @@ export async function createBoats(scene, renderer, textures) {
     state.roll = THREE.MathUtils.lerp(state.roll, targetRoll, 1 - Math.exp(-dt * 3.8));
     state.pitch = THREE.MathUtils.lerp(state.pitch, targetPitch, 1 - Math.exp(-dt * 3.6));
 
-    const rowAmp = state.isRowing ? (state.autoCruise ? 0.30 : 0.36) : 0.03;
-    const leftAmp = rowAmp * (!ignoreManual && input.right ? 1.22 : !ignoreManual && input.left ? 0.25 : 1.0);
-    const rightAmp = rowAmp * (!ignoreManual && input.left ? 1.22 : !ignoreManual && input.right ? 0.25 : 1.0);
+    const rowAmp = state.isRowing ? (state.autoCruise ? 0.21 : 0.25) : 0.025;
+    const leftAmp = rowAmp * (!ignoreManual && input.right ? 1.15 : !ignoreManual && input.left ? 0.28 : 1.0);
+    const rightAmp = rowAmp * (!ignoreManual && input.left ? 1.15 : !ignoreManual && input.right ? 0.28 : 1.0);
     const revSign = !ignoreManual && input.backward ? -1 : 1;
 
-    // Gentle positive/inward-lifted z angle keeps inboard oar handles riding naturally above thighs (y ≈ 0.50..0.60)
-    // while dipping the outboard blades cleanly into the river surface!
+    // Authentic resting aft-sweep (+-0.29 rad) brings inboard oar grips ergonomically to z ≈ +0.16m (sweeping
+    // -0.03m at forward catch to +0.34m at chest finish) so 5-fingered gloves stay 100% locked onto the grips!
     if (playerSkiff.leftOar) {
-      playerSkiff.leftOar.rotation.y = curCos * leftAmp * revSign;
-      playerSkiff.leftOar.rotation.z = 0.09 + curSin * (leftAmp * 0.28);
+      playerSkiff.leftOar.rotation.y = -0.29 + curCos * leftAmp * revSign;
+      playerSkiff.leftOar.rotation.z = 0.12 + curSin * (leftAmp * 0.26);
       playerSkiff.leftOar.updateMatrix();
     }
     if (playerSkiff.rightOar) {
-      playerSkiff.rightOar.rotation.y = -curCos * rightAmp * revSign;
-      playerSkiff.rightOar.rotation.z = -0.09 - curSin * (rightAmp * 0.28);
+      playerSkiff.rightOar.rotation.y = 0.29 - curCos * rightAmp * revSign;
+      playerSkiff.rightOar.rotation.z = -0.12 - curSin * (rightAmp * 0.26);
       playerSkiff.rightOar.updateMatrix();
     }
 
-    // In first-person Bow view: show grounded seated lower body + live 2-bone IK arms locked to the wooden oar grips!
+    // In first-person Bow view: show sculpted & skinned Elven Ranger locked via 2-bone IK to the wooden oar grips!
     if (playerSkiff.rower) {
       playerSkiff.rower.visible = !hideRower;
     }
@@ -822,14 +636,7 @@ export async function createBoats(scene, renderer, textures) {
       if (hideRower && playerSkiff.leftOar && playerSkiff.rightOar) {
         _leftGripBoat.copy(playerSkiff.leftGripLocal).applyMatrix4(playerSkiff.leftOar.matrix);
         _rightGripBoat.copy(playerSkiff.rightGripLocal).applyMatrix4(playerSkiff.rightOar.matrix);
-        const lean = curCos * rowAmp * revSign * 2.2;
-        playerSkiff.fpBody.updateIK(
-          _leftGripBoat,
-          _rightGripBoat,
-          playerSkiff.leftOar.quaternion,
-          playerSkiff.rightOar.quaternion,
-          lean
-        );
+        playerSkiff.fpBody.updateIK(_leftGripBoat, _rightGripBoat);
       }
     }
 

@@ -483,8 +483,8 @@ async function boot() {
       controlsHint.classList.add('is-quiet');
     } else {
       look.targetYaw -= dx * 0.0042;
-      // Extended downward pitch (-1.38 rad) so looking straight down reveals the character's cloaked legs, boots & oars!
-      look.targetPitch = clamp(look.targetPitch + dy * 0.0038, -1.38, 1.24);
+      // Natural human chin-tuck downward limit (-1.10 rad) frames gloved hands, knees, boots & cloak without seeing behind your neck!
+      look.targetPitch = clamp(look.targetPitch + dy * 0.0038, -1.16, 1.24);
     }
   });
   const endDrag = () => { look.dragging = false; };
@@ -544,18 +544,15 @@ async function boot() {
       desiredLook.copy(eaglePose.camLook);
       targetRoll = eaglePose.roll || 0;
     } else if (cameraMode === 'bow') {
-      // Natural seated first-person rower perspective calibrated 1:1 with oak thwart (z = +0.68, y = +0.322)
-      // Clears the sculpted swan prow ahead & frames thighs, leather boots on oak slats & IK hands gripping oars below!
-      baseFov = window.innerWidth < 640 ? 68 : 58;
-      desiredPos.set(
-        bs.x - fx * 0.68 + rx * (bs.roll * 0.30),
-        bs.y + 1.58,
-        bs.z - fz * 0.68 + rz * (bs.roll * 0.30)
-      );
+      // Authentic seated first-person Elven ranger eye position locked RIGIDLY to the moving boat's local transform
+      // at (0, +1.48, +0.44): zero velocity-lag drift behind your own head even at full Shift sprint!
+      baseFov = window.innerWidth < 640 ? 68 : 60;
+      boats.playerSkiff.group.updateMatrixWorld();
+      desiredPos.set(0, 1.48, 0.44).applyMatrix4(boats.playerSkiff.group.matrixWorld);
       const totalYaw = bs.yaw + look.yaw;
       const inDeepCave = getCaveTunnelInfo(bs.x, bs.z).inDeepZone;
       const basePitch = inDeepCave ? 0.04 : bs.z > -80 ? 0.14 + approachAwe : 0.03;
-      const totalPitch = clamp(basePitch + look.pitch, -1.24, 1.24);
+      const totalPitch = clamp(basePitch + look.pitch, -1.04, 1.24);
       const lx = -Math.sin(totalYaw) * Math.cos(totalPitch);
       const ly = Math.sin(totalPitch);
       const lz = -Math.cos(totalYaw) * Math.cos(totalPitch);
@@ -678,12 +675,18 @@ async function boot() {
       smoothCamLook.copy(desiredLook);
       smoothRoll = targetRoll;
       camInitialized = true;
+    } else if (cameraMode === 'bow') {
+      // Lock seated first-person eyes rigidly to the moving boat (zero trailing lag behind your own neck/shoulders!),
+      // while keeping look direction silky-smooth (look.yaw / look.pitch already lerp cleanly above!).
+      smoothCamPos.copy(desiredPos);
+      smoothCamLook.copy(desiredLook);
+      smoothRoll = THREE.MathUtils.lerp(smoothRoll, targetRoll, 1 - Math.exp(-dt * 5.0));
     } else {
-      const rate = cameraMode === 'overlook' ? 14.0 : cameraMode === 'bow' ? 12.0 : cameraMode === 'eagle' ? 8.5 : 5.5;
+      const rate = cameraMode === 'overlook' ? 14.0 : cameraMode === 'eagle' ? 8.5 : 5.5;
       const ck = 1 - Math.exp(-dt * rate);
       smoothCamPos.lerp(desiredPos, ck);
       smoothCamLook.lerp(desiredLook, ck);
-      if (cameraMode !== 'overlook' && cameraMode !== 'bow') {
+      if (cameraMode !== 'overlook') {
         resolveCameraCollision(smoothCamPos, 2.4);
       }
       smoothRoll = THREE.MathUtils.lerp(smoothRoll, targetRoll, 1 - Math.exp(-dt * 5.0));
